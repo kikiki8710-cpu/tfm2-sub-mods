@@ -5,6 +5,8 @@ The same builds are on the Steam Workshop; subscribing there is the easiest way 
 
 Current game version: **0.7.4**. Every release is built for one game version (see [Releases](../../releases)).
 
+On the **0.8.0 Steam beta branch**, use the zips in the [`game-0.8.0`](../../releases/tag/game-0.8.0) pre-release (11 mods; the Workshop items are still the 0.7.4 builds).
+
 ## Items
 
 | Folder | Name | Version | Workshop | What it does |
