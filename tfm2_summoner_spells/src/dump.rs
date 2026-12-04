@@ -50,12 +50,13 @@ pub fn tick(ctx: &mut StableClient<'_>, frame: u64) {
         DONE_REC.store(true, Relaxed);
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dump_records(ctx)));
     }
-    if !DONE_STRAT.load(Relaxed) && ctx.ui_exists("main.contents.strategy") {
+    // v0.2.2: 화면 노드 덤프 2종 끔(게임 0.8.0 판과 같음)
+    if false && !DONE_STRAT.load(Relaxed) && ctx.ui_exists("main.contents.strategy") {
         DONE_STRAT.store(true, Relaxed);
         let mut out = vec![]; walk(ctx, "main.contents.strategy", 0, 7, &mut out);
         crate::log(&format!("== 팀전술 화면 노드 {}개\n{}", out.len(), out.join("\n")));
     }
-    if !DONE_GAME.load(Relaxed) && ctx.ui_exists("ingame.header.game_time") {
+    if false && !DONE_GAME.load(Relaxed) && ctx.ui_exists("ingame.header.game_time") {
         DONE_GAME.store(true, Relaxed);
         let mut out = vec![]; walk(ctx, "ingame", 0, 3, &mut out);
         crate::log(&format!("== 경기 화면 노드 {}개\n{}", out.len(), out.join("\n")));
