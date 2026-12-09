@@ -14,7 +14,7 @@ Current game version: **0.8.0**. Every release is built for one game version (se
 | [`tfm2_inhibitor`](tfm2_inhibitor) | Inhibitors & Super Minions | 0.3.1 | [3846486519](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486519) | Inhibitors behind each lane's second tower; super minions while one is down. |
 | [`tfm2_champ_pos_lock`](tfm2_champ_pos_lock) | Champion Position Lock | 0.7.12 | [3846486017](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486017) | Choose which champions may play each position, for every team. |
 | [`tfm2_detail_tactics`](tfm2_detail_tactics) | Detail Tactics | 0.3.2 | [3846486412](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486412) | 63 AI decision thresholds per position or team-wide. |
-| [`tfm2_transfer_fix`](tfm2_transfer_fix) | Transfer & Salary Fix | 0.2.3 | [3846486155](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486155) | Removes the AI's 2.59x asking price floor and caps runaway salaries. |
+| [`tfm2_transfer_fix`](tfm2_transfer_fix) | Transfer & Salary Fix | 0.2.3 | - (zip only since 0.8.0) | Removes the AI's 2.59x asking price floor and caps runaway salaries. |
 | [`tfm2_champion_exclude`](tfm2_champion_exclude) | Champion Additions Control | 0.6.3 | [3846485634](https://steamcommunity.com/sharedfiles/filedetails/?id=3846485634) | Keep chosen (or all) unreleased champions out of season patches. |
 | [`tfm2_comptest_unlock`](tfm2_comptest_unlock) | Composition Test Unlocked | 0.6.1 | [3846485755](https://steamcommunity.com/sharedfiles/filedetails/?id=3846485755) | No daily limit or stamina cost, up to 10 tests at once. |
 | [`banpick_view_plus`](banpick_view_plus) | Ban/Pick View Plus | 0.6.7 | [3846486638](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486638) | Bigger ban/pick screen with tiers, stat radar and splash-card slots. |
@@ -27,10 +27,10 @@ Current game version: **0.8.0**. Every release is built for one game version (se
 
 Shared code: [`common`](common) (log folder helper) and [`ui_kit`](ui_kit) (UI helpers), pulled in with `#[path = ...]`.
 
-## Also in the `game-0.8.0` release (zip only; source not in this repository)
+## Also in the `game-0.8.0` release (source not in this repository)
 
 - Cannon Minions 0.1.2 (also on the Workshop: [3851174295](https://steamcommunity.com/sharedfiles/filedetails/?id=3851174295)).
-- Transfer & Salary Rework 0.5.3 (new; replaces Transfer & Salary Fix - do not enable both).
+- Transfer & Salary Rework 0.5.3 (new; includes and replaces Transfer & Salary Fix - do not enable both). On the Workshop it took over the former Transfer & Salary Fix item: [3846486155](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486155).
 
 ## Install
 
