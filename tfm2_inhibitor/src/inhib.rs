@@ -1,4 +1,4 @@
-//! 억제기 핵심 로직 — 생성·잠금·공격 차단·파괴 감지·재생성·슈퍼미니언.
+//! 억제기 핵심 로직 — 생성·잠금·공격 차단·파괴 감지·재생성·슈퍼미니언. (~~대포 미니언 v0.2.1~v0.2.4~~ → v0.3.0 tfm2_cannon_minion 모드로 분리)
 //! 설계 = mods_report\tfm2_inhibitor\01_구조.md / 02_구현정보.md (0.7.4 · 롤 규칙).
 //!   억제기 = 쌍둥이 타입(ty 3) Tower 엔티티, 라인×팀 6개. 좌표 = 그 라인 2차 포탑 ↔ 미니언 스폰점 사이(pos_pct %).
 //!   식별은 상태가 아니라 엔티티 특징(kind 4 ∧ ty 3/4 ∧ 억제기 좌표)으로 한다 — World 복제·주소 재사용에도 안전.
@@ -34,12 +34,14 @@ pub struct Cfg {
     pub lanes: u8,              // 억제기를 둘 라인 비트(1 탑·2 미드·4 봇) — 기본 7 = 세 라인
     pub fast_path: bool,        // v0.1.3 최적화 경로(좌표 캐시·포탑 목록 스캔·변경 시에만 잠금). 0 = v0.1.2 경로(전후 비교용)
     pub perf_log: bool,         // 처리 시간 계측(rdtsc) — 진단용
+    pub respawn_timer: bool,    // v0.2.0 부활 타이머(미니맵·점수판 아래) 표시
+    // ~~v0.2.1~v0.2.4 대포 미니언(cannon_*)~~ → v0.3.0 에서 tfm2_cannon_minion 모드로 분리(2026-12-05)
 }
 impl Default for Cfg {
     fn default() -> Self {
         Cfg { enabled: true, respawn_ticks: 300 * 60, pos_pct: 50, hp_pct: 100, lock_twin: true, lol_nexus: true,
               super_minion: true, super_attack_mult: 150, super_hp_mult: 300, super_defence: 40, super_mr: 40, super_radius_mult: 30,
-              super_gap_ticks: 10 * 60, lanes: 7, fast_path: true, perf_log: false }
+              super_gap_ticks: 10 * 60, lanes: 7, fast_path: true, perf_log: false, respawn_timer: true }
     }
 }
 /// 설정은 init 에서 한 번 정한다(매 틱·포탑마다 읽으므로 잠금 없이).
@@ -76,7 +78,7 @@ struct WState {
     first_tick: u64,
     managed: bool,          // 억제기를 만들었거나(신규) 이미 있는 것을 찾았음(복제 World)
     decided: bool,          // managed 판정 끝
-    template: [usize; 2],   // 팀별 억제기 템플릿 엔티티(0x6B8, 누수 보관 — Arc refcount 만 남음)
+    template: [usize; 2],   // 팀별 억제기 템플릿 엔티티(ENT_STRIDE, 누수 보관 — Arc refcount 만 남음)
     dead_since: [[u64; 3]; 2], // u64::MAX = 살아 있음
     inhib_dead: [[bool; 3]; 2],
     super_tick: [[u64; 3]; 2],   // 마지막 슈퍼미니언 예약 틱(+1 저장 — 0 = 없음)
@@ -126,6 +128,15 @@ fn cache_load() -> Option<[[(u64, u64); 3]; 2]> {
     } }
     Some(r)
 }
+/// 좌표가 어느 억제기 자리인가 → (팀, 라인) (전역 캐시 · 뷰 스레드에서 읽기 전용 · v0.2.0 타이머)
+pub fn inhib_slot_at(p: (u64, u64)) -> Option<(usize, usize)> {
+    let c = cache_load()?;
+    for t in 0..2 { for l in 0..3 { if near(p, c[t][l]) { return Some((t, l)); } } }
+    None
+}
+/// 억제기 자리 좌표(sim 단위) — 아직 경기를 못 봤으면 None
+pub fn inhib_positions_cached() -> Option<[[(u64, u64); 3]; 2]> { cache_load() }
+
 /// 좌표가 그 팀 억제기 자리인가(전역 캐시 · 뷰 스레드에서 읽기 전용)
 pub fn is_inhib_pos(team: usize, p: (u64, u64)) -> bool {
     if team > 1 { return false; }
@@ -239,8 +250,15 @@ unsafe fn spawn_from(w: usize, tmpl: usize, pos: (u64, u64)) -> Option<u64> {
 
 /// 공통 가드 + 좌표. 반환 = (tick, 좌표)
 unsafe fn guard(w: usize, ctx: usize, c: &Cfg) -> Option<(u64, [[(u64, u64); 3]; 2])> {
-    if !c.enabled || !ptr_ok(w) || !ctx_ok(ctx) { return None; }
-    if rd_u8(w + W_INIT_DONE)? != 1 { return None; }
+    use crate::status::{guard_fail, mode_seen};
+    if !c.enabled { guard_fail(0); return None; }
+    if !ptr_ok(w) || !ptr_ok(ctx) { guard_fail(1); return None; }
+    // ctx_ok 와 같은 판정을 사유별로(v0.1.8 상태 파일용)
+    let Some(mode) = rd_u8(ctx + C_MODE) else { guard_fail(1); return None };
+    mode_seen(mode);
+    if mode != 0 && mode != 8 { guard_fail(2); return None; }
+    if rd_u8(ctx + C_NO_MINION) != Some(0) { guard_fail(3); return None; }
+    if rd_u8(w + W_INIT_DONE) != Some(1) { guard_fail(4); return None; }
     let tick = rd_u64(w + W_TICK)?;
     let pos = if c.fast_path {
         // 좌표는 MapDef 가 같으면 같다 — 스레드별로 (MapDef ptr → 좌표) 1칸 캐시
@@ -248,10 +266,13 @@ unsafe fn guard(w: usize, ctx: usize, c: &Cfg) -> Option<(u64, [[(u64, u64); 3];
         let hit = POS_TL.with(|v| { let (k, p) = v.get(); if k == m && m != 0 { Some(p) } else { None } });
         match hit {
             Some(p) => p,
-            None => { let p = inhib_positions(ctx, c.pos_pct)?; POS_TL.with(|v| v.set((m, p))); cache_store(&p); p }
+            None => {
+                let Some(p) = inhib_positions(ctx, c.pos_pct) else { guard_fail(5); return None };
+                POS_TL.with(|v| v.set((m, p))); cache_store(&p); p
+            }
         }
     } else {
-        let p = inhib_positions(ctx, c.pos_pct)?;
+        let Some(p) = inhib_positions(ctx, c.pos_pct) else { guard_fail(5); return None };
         cache_store(&p);
         p
     };
@@ -360,12 +381,7 @@ unsafe fn pre_tick_fast(w: usize, ctx: usize) {
         let s2 = st;
         with_state(w, |s| { s.dead_since = s2.dead_since; s.template = s2.template; s.dirty = s.dirty.max(s2.dirty); });
     }
-    let pend = with_state(w, |s| { let p = s.pending; s.pending = [[0; 3]; 2]; p });
-    for t in 0..2 { for l in 0..3 {
-        let b = pend[t][l];
-        if b == 0 { continue; }
-        if spawn_super(w, b, &c) { N_SUPER.fetch_add(1, Ordering::Relaxed); } else { N_ERR.fetch_add(1, Ordering::Relaxed); }
-    } }
+    insert_pending(w, &c);
 }
 
 /// fast post: 타워·넥서스 목록 길이가 바뀐 틱과 그다음 틱(게임 언락이 다음 틱에 1 을 쓴다)에만 잠금·파괴 상태를 다시 계산.
@@ -400,7 +416,7 @@ unsafe fn post_tick_fast(w: usize, ctx: usize) {
 }
 
 /// MOBATICK 원본 **전**(틱 사이). 생성·재생성(삽입)은 여기서만 한다:
-///   add_entity 가 +0x670 = 현재 틱을 쓰고, 같은 MOBATICK 의 EntityInfo 스캔(+0x670 == 틱)이 뷰 개체를 만든다.
+///   add_entity 가 E_SPAWN_TICK = 현재 틱을 쓰고, 같은 MOBATICK 의 EntityInfo 스캔(E_SPAWN_TICK == 틱)이 뷰 개체를 만든다.
 ///   (post 에서 넣으면 틱 증가 위치에 따라 화면에 안 나올 수 있다 — RE AI·뷰 §4)
 unsafe fn pre_tick_slow(w: usize, ctx: usize) {
     let c = cfg();
@@ -446,9 +462,15 @@ unsafe fn pre_tick_slow(w: usize, ctx: usize) {
                 crate::log(&format!("world {:#x} tick {}: inhibitors created {}/{} lanes={:03b} pos={:?}", w, tick, n, want, c.lanes, pos));
             } else {
                 N_ERR.fetch_add(1, Ordering::Relaxed);
+                crate::status::N_CREATE_FAIL.fetch_add(1, Ordering::Relaxed);
+                crate::status::LAST_TWINS.store((sc.twins[0].len() as u64) | ((sc.twins[1].len() as u64) << 32), Ordering::Relaxed);
                 crate::log(&format!("world {:#x} tick {}: create FAILED (twins {}/{})", w, tick, sc.twins[0].len(), sc.twins[1].len()));
             }
-        } // 그 밖(훅 설치 전에 시작한 경기) = 관리 안 함(바닐라)
+        } else {
+            // 그 밖(훅 설치 전에 시작한 경기) = 관리 안 함(바닐라)
+            crate::status::N_LATE.fetch_add(1, Ordering::Relaxed);
+            crate::status::LAST_LATE_TICK.store(st.first_tick, Ordering::Relaxed);
+        }
         let s2 = st;
         with_state(w, |s| *s = s2);
         return;
@@ -481,41 +503,49 @@ unsafe fn pre_tick_slow(w: usize, ctx: usize) {
     with_state(w, |s| *s = s2);
 
     // ③ 슈퍼미니언 삽입(지난 틱 spawn_minion 이 복제해 둔 것) — 삽입은 마지막(앞의 sc 포인터를 더 안 쓴다)
+    insert_pending(w, &c);
+}
+
+/// 지난 틱 spawn_minion 이 복제해 둔 슈퍼미니언을 넣는다 — pre 의 마지막(앞의 sc 포인터를 더 안 쓴다).
+/// (~~v0.2.1~v0.2.4 대포 미니언도 여기서 넣었다~~ → v0.3.0 tfm2_cannon_minion 모드로 분리)
+unsafe fn insert_pending(w: usize, c: &Cfg) {
     let pend = with_state(w, |s| { let p = s.pending; s.pending = [[0; 3]; 2]; p });
     for t in 0..2 { for l in 0..3 {
         let b = pend[t][l];
         if b == 0 { continue; }
-        if spawn_super(w, b, &c) { N_SUPER.fetch_add(1, Ordering::Relaxed); } else { N_ERR.fetch_add(1, Ordering::Relaxed); }
+        if spawn_buffed(w, b, &super_buff(c)) { N_SUPER.fetch_add(1, Ordering::Relaxed); } else { N_ERR.fetch_add(1, Ordering::Relaxed); }
     } }
 }
 
-/// 복제해 둔 미니언 버퍼에 슈퍼미니언 버프를 붙이고 World 에 넣는다. 버퍼는 add_entity 가 move 하므로 바이트만 해제.
-unsafe fn spawn_super(w: usize, b: usize, c: &Cfg) -> bool {
+/// 복제해 둔 미니언 버퍼에 버프를 붙이고 World 에 넣는다. 버퍼는 add_entity 가 move 하므로 바이트만 해제.
+unsafe fn spawn_buffed(w: usize, b: usize, buf: &[u8; BUFF_SIZE]) -> bool {
     let f_buff = FN_ADD_BUFF.load(Ordering::Relaxed);
     let f_add = FN_ADD_ENTITY.load(Ordering::Relaxed);
     if f_buff == 0 || f_add == 0 || !ptr_ok(b) { return false; }
-    let buf = super_buff(c);
     core::mem::transmute::<usize, FnAddBuff>(f_buff)(b, buf.as_ptr()); // push + 재계산 + HP 비례
     if let Some(mx) = rd_u64(b + E_MAX_HP) { wr_u64(b + E_HP, mx); }
     core::mem::transmute::<usize, FnAddEntity>(f_add)(w, b as *mut u8);
     drop(Box::from_raw(b as *mut [u64; ENT_STRIDE / 8]));
     true
 }
-fn super_buff(c: &Cfg) -> [u8; BUFF_SIZE] {
+pub const SUPER_BUFF_NAME: &[u8] = b"inhibitor_super_minion";
+/// 영구 버프(BuffState 0x120) — 공격·체력 배율 %, 방어·마저 가산, 충돌 크기 %
+fn make_buff(name: &[u8], atk: i32, hp: i32, def: i32, mr: i32, radius: i32) -> [u8; BUFF_SIZE] {
     let mut b = [0u8; BUFF_SIZE];
-    let name = b"inhibitor_super_minion";
     b[B_NAME_LEN..B_NAME_LEN + 4].copy_from_slice(&(name.len() as u32).to_le_bytes());
     b[B_NAME..B_NAME + name.len()].copy_from_slice(name);
     b[B_DURATION..B_DURATION + 4].copy_from_slice(&0u32.to_le_bytes()); // Permanent
     let mut put = |off: usize, v: i32| b[off..off + 4].copy_from_slice(&v.to_le_bytes());
-    put(B_ATTACK_MULT, c.super_attack_mult);
-    put(B_HP_MULT, c.super_hp_mult);
-    put(B_DEFENCE, c.super_defence);
-    put(B_MR, c.super_mr);
-    put(B_RADIUS_MULT, c.super_radius_mult);
+    put(B_ATTACK_MULT, atk);
+    put(B_HP_MULT, hp);
+    put(B_DEFENCE, def);
+    put(B_MR, mr);
+    put(B_RADIUS_MULT, radius);
     b
 }
-
+fn super_buff(c: &Cfg) -> [u8; BUFF_SIZE] {
+    make_buff(SUPER_BUFF_NAME, c.super_attack_mult, c.super_hp_mult, c.super_defence, c.super_mr, c.super_radius_mult)
+}
 /// MOBATICK 원본 **뒤**. 잠금 재기록(게임 언락 단계가 이번 틱에 1 을 썼을 수 있다) + 슈퍼미니언용 파괴 상태 갱신.
 unsafe fn post_tick_slow(w: usize, ctx: usize) {
     let c = cfg();
@@ -577,7 +607,10 @@ pub unsafe fn after_spawn_minion(out: usize, tick: u64) {
     if rd_u32(out + E_KIND) != Some(KIND_MINION) { return; }
     let (Some(team), Some(line)) = (rd_u64(out + E_TEAM), rd_u8(out + E_MN_LINE)) else { return };
     if team > 1 || line > 2 { return; }
-    if rd_u8(out + E_MN_IS_RANGE) != Some(0) { return; } // 근접 미니언만 원본으로(웨이브 첫 미니언 = 근접)
+    match rd_u8(out + E_MN_IS_RANGE) {
+        Some(0) => {}  // 근접 = 슈퍼미니언 원본(웨이브 첫 미니언 = 근접) · 원거리는 손대지 않음(~~v0.2.4 대포~~ → tfm2_cannon_minion)
+        _ => return,
+    }
     let (t, l) = (team as usize, line as usize);
     let enemy = 1 - t;
     // 웨이브당 1마리: 상대 억제기가 파괴 상태 ∧ 같은 라인·팀 직전 예약에서 gap 이상 지남 ∧ 대기 중인 것 없음

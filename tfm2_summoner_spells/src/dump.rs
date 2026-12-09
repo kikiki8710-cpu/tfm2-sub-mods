@@ -50,7 +50,7 @@ pub fn tick(ctx: &mut StableClient<'_>, frame: u64) {
         DONE_REC.store(true, Relaxed);
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dump_records(ctx)));
     }
-    // v0.2.2: 화면 노드 덤프 2종 끔(게임 0.8.0 판과 같음)
+    // 12-03 0.8.0 릴리스 전 끔(deploy-verify 경고 · 노드 경로 확인 끝) — 화면 노드 덤프 2종
     if false && !DONE_STRAT.load(Relaxed) && ctx.ui_exists("main.contents.strategy") {
         DONE_STRAT.store(true, Relaxed);
         let mut out = vec![]; walk(ctx, "main.contents.strategy", 0, 7, &mut out);

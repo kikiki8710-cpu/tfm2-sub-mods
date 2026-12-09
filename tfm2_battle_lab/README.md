@@ -15,5 +15,5 @@ Workshop: <https://steamcommunity.com/sharedfiles/filedetails/?id=3846572460> ·
 2. Put `battle_lab.exe` and the lab exe renamed to `lab_worker.exe` in one folder and run `battle_lab.exe`.
    (The release app is built with `RUSTFLAGS="-C target-feature=+crt-static"` so it runs without the Visual C++ runtime.)
 
-The simulator calls the game's own functions at fixed addresses for one game version (0.7.4 for this source). Other versions are refused by an exe size check.
+The simulator calls the game's own functions at fixed addresses for one game version (0.8.0 for this source). Other versions are refused by an exe size check.
 No game files are included; graphics and battle code come from your installed game.

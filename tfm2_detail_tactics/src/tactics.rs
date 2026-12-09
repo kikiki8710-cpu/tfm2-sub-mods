@@ -180,10 +180,12 @@ pub static TACTICS: &[TacticDef] = &[
     v("weak_team_finish_caution","extra_e002","판단력 낮을 때 마무리 신중도(%)","팀 평균 판단력이 낮을수록 넥서스 마무리 시작을 더 조심한다(100 = 원본 · 최대 1.9배). 0이면 판단력과 상관없이 시도한다",T,100,50,130,0,130),
     v("enemy_approach_engage_range","extra_e003","적 접근 시 교전 요청 거리(%)","체력 60% 이상일 때 보이는 적이 이 거리 안이면 교전을 검토한다(100 = 25만). 낮추면 덜 건다. 100 위는 뒤의 거리 조건 때문에 효과가 없다",P,100,75,125,25,400),
     v("pre_gank_enemy_check_range","extra_e004","솔로킬 시도 시 적 확인 거리(%)","전투 중이 아닐 때 보이는 적이 이 거리 안에 있어야 솔로킬을 검토한다(100 = 25만). 낮추면 덜 시도한다. 100 위는 효과가 없다",P,100,75,150,25,400),
+    v("lane_pressure_wait_radius","extra_e005","라인 압박 감지 거리(%)","상대 웨이브 선두가 우리 라인 대기 지점에 이 거리 안으로 들어오면 라인이 밀린다고 보고 막으러 간다(100 = 9만). 높이면 더 일찍 막으러 간다",P,100,50,200,25,400),
+    t("recall_channel_guard","extra_e006","귀환 채널 보호","켜면(원래) 귀환 채널 중인 라이너를 후퇴 판정·하위 플랜이 끊지 않는다(0.8.0 새 동작). 끄면 0.7.4 처럼 다른 판단이 귀환을 끊을 수 있다",P),
     // END GENERATED EXTRAS
 ];
 
-pub const N: usize = 104;
+pub const N: usize = 106;
 const _: () = assert!(TACTICS.len() == N);
 
 /// 단계: 0 기본(원본) · 1 낮게(켬·끔이면 끔) · 2 높게.
@@ -270,6 +272,21 @@ pub fn is_my_athlete(ath: u64) -> bool { ath != u64::MAX && MY_ATHLETES.iter().a
 pub fn set_armed(on: bool) { ARMED.store(on, Relaxed); }
 pub fn armed() -> bool { ARMED.load(Relaxed) }
 
+// ───────── 모든 팀 적용(설정 파일 `[적용 범위] 모든 팀 = 켬` 또는 전술 절의 `모든 팀 = 켬`) ─────────
+// 유저 지시(2026-12-09): 「해당 전술이 모든 팀에게 적용되게 하는 설정도 넣어줘」. 기본 = 끔(내 팀만 · 10-22 결정 그대로).
+// 켜면 상대·다른 팀 선수에게도 내 세이브에서 고른 단계(포지션별·팀 전체)를 그대로 쓴다.
+static ALL_TEAMS_GLOBAL: AtomicBool = AtomicBool::new(false);
+static ALL_TEAMS: [AtomicBool; N] = [const { AtomicBool::new(false) }; N];
+pub fn set_all_teams_global(on: bool) { ALL_TEAMS_GLOBAL.store(on, Relaxed); }
+pub fn all_teams_global() -> bool { ALL_TEAMS_GLOBAL.load(Relaxed) }
+pub fn set_all_teams(t: usize, on: bool) { if t < N { ALL_TEAMS[t].store(on, Relaxed); } }
+pub fn reset_all_teams() { ALL_TEAMS_GLOBAL.store(false, Relaxed); for a in ALL_TEAMS.iter() { a.store(false, Relaxed); } }
+/// 이 전술이 내 팀 밖 선수에게도 적용되는가.
+#[inline]
+pub fn all_teams(t: usize) -> bool { t < N && (ALL_TEAMS_GLOBAL.load(Relaxed) || ALL_TEAMS[t].load(Relaxed)) }
+/// 하나라도 모든 팀 적용이 켜져 있는가(UI·로그 표시용).
+pub fn any_all_teams() -> bool { all_teams_global() || ALL_TEAMS.iter().any(|a| a.load(Relaxed)) }
+
 /// ★적용 장치용 단일 진입점. 판단 중인 선수(athlete_id, 포지션 0..4)에게 쓸 값.
 /// None = 원본 그대로(내 팀이 아님 · 단계 기본 · 비무장 · 범위 밖 입력).
 #[inline]
@@ -280,7 +297,8 @@ pub fn value_for(t: usize, athlete_id: u64, pos: usize) -> Option<i64> {
 /// 같은 판정의 단계 번호판(0 = 원본 그대로). 단계별로 미리 만든 코드를 고르는 쪽이 쓴다.
 #[inline]
 pub fn level_for(t: usize, athlete_id: u64, pos: usize) -> u8 {
-    if t >= N || !armed() || !is_my_athlete(athlete_id) || pos > 4 { return LV_BASE; }
+    if t >= N || !armed() || pos > 4 { return LV_BASE; }
+    if !is_my_athlete(athlete_id) && !all_teams(t) { return LV_BASE; }
     let col = if TACTICS[t].scope == Scope::Team { COL_TEAM } else { pos };
     LEVEL[t][col].load(Relaxed)
 }

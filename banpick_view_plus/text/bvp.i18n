@@ -13,7 +13,11 @@
       "pack_myart": "내 그림",
       "pack_alt": "대체",
       "pack_none": "적용 가능한 팩 없음",
-      "pack_select": "스플래시 아트 팩 선택..."
+      "pack_select": "스플래시 아트 팩 선택...",
+      "illust_pri_label": "그림 겹칠 때 우선",
+      "illust_pri_vp": "밴픽뷰 팩",
+      "illust_pri_other": "다른 모드",
+      "stat_levels_legend": "1레벨 · 레벨당 · 12레벨"
     }
   },
   "en": {
@@ -30,7 +34,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Lv.1 · Per level · Lv.12"
     }
   },
   "ja": {
@@ -47,7 +55,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Lv.1 · レベルごと · Lv.12"
     }
   },
   "de": {
@@ -64,7 +76,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Lv.1 · Pro Stufe · Lv.12"
     }
   },
   "vi": {
@@ -81,7 +97,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Cấp 1 · Mỗi cấp · Cấp 12"
     }
   },
   "pt-BR": {
@@ -98,7 +118,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Nv.1 · Por nível · Nv.12"
     }
   },
   "tr": {
@@ -115,7 +139,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Sv.1 · Seviye başı · Sv.12"
     }
   },
   "nl": {
@@ -132,7 +160,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Lv.1 · Per level · Lv.12"
     }
   },
   "ru": {
@@ -149,7 +181,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Ур.1 · За уровень · Ур.12"
     }
   },
   "es-ES": {
@@ -166,7 +202,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Nv.1 · Por nivel · Nv.12"
     }
   },
   "fr": {
@@ -183,7 +223,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Niv.1 · Par niveau · Niv.12"
     }
   },
   "it": {
@@ -200,7 +244,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Liv.1 · Per livello · Liv.12"
     }
   },
   "zh-hans": {
@@ -217,7 +265,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "1级 · 每级 · 12级"
     }
   },
   "zh-hant": {
@@ -234,7 +286,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "1級 · 每級 · 12級"
     }
   },
   "pl": {
@@ -251,7 +307,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Poz.1 · Na poziom · Poz.12"
     }
   },
   "th": {
@@ -268,7 +328,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "เลเวล 1 · ต่อเลเวล · เลเวล 12"
     }
   },
   "haw": {
@@ -285,7 +349,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "Lv.1 · Per level · Lv.12"
     }
   },
   "zh-CN": {
@@ -302,7 +370,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "1级 · 每级 · 12级"
     }
   },
   "zh": {
@@ -319,7 +391,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "1级 · 每级 · 12级"
     }
   },
   "schinese": {
@@ -336,7 +412,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "1级 · 每级 · 12级"
     }
   },
   "zh-TW": {
@@ -353,7 +433,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "1級 · 每級 · 12級"
     }
   },
   "tchinese": {
@@ -370,7 +454,11 @@
       "pack_myart": "My art",
       "pack_alt": "alt",
       "pack_none": "No packs available",
-      "pack_select": "Select pack..."
+      "pack_select": "Select pack...",
+      "illust_pri_label": "If art overlaps",
+      "illust_pri_vp": "View Plus",
+      "illust_pri_other": "Other mod",
+      "stat_levels_legend": "1級 · 每級 · 12級"
     }
   }
 }

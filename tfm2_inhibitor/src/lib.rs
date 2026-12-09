@@ -1,4 +1,4 @@
-//! tfm2_inhibitor v0.1.0 — 롤식 억제기(게임 0.7.4 · stable 껍데기 + exe RE 네이티브 훅).
+//! tfm2_inhibitor v0.1.0 — 롤식 억제기(게임 0.8.0b · stable 껍데기 + exe RE 네이티브 훅).
 //! 라인마다 2차 포탑 뒤에 공격하지 않는 억제기를 세운다. 억제기가 깨지면 그 라인 상대 미니언이 강화되고,
 //! 일정 시간 뒤 억제기가 다시 생긴다. 쌍둥이 포탑은 억제기가 하나라도 깨져 있어야, 넥서스는 쌍둥이 둘이 깨지면 공격 가능.
 //! 설계·RE 원문 = F:\claude\tfm2\mods_report\tfm2_inhibitor\ (RVA 근거 = RE\2026-11-26_*.md).
@@ -17,13 +17,15 @@ mod inhib;
 mod mem;
 mod view;
 mod perf;
+mod status;
+mod timer;
 #[path = "../../common/log_dir.rs"]
 mod log_dir;
 
 use game::*;
 
 pub const MOD_ID: &str = "tfm2_inhibitor";
-pub const VERSION: &str = "0.1.7";
+pub const VERSION: &str = "0.3.1";
 /// 진단 로그(설치 결과·경기별 생성/재생성·주기 카운터). ⚠배포 전 /deploy 디버그 OFF 점검 대상.
 /// v0.1.6~(릴리스) = false. 시험할 때만 true 로 다시 빌드 (cfg perf_log 도 이 로그로 나오므로 false 면 출력 없음).
 pub const LOG_ENABLED: bool = false;
@@ -82,6 +84,9 @@ lanes = all\n\
 # Respawn time in seconds. 0 = destroyed inhibitors never come back.\n\
 # 부활 시간(초). 0 = 깨진 억제기가 다시 생기지 않음.\n\
 respawn_sec = 300\n\
+# 1 = show the respawn countdown of destroyed inhibitors on the minimap and under each team's scoreboard. 0 = hide.\n\
+# 1 = 깨진 억제기의 부활까지 남은 시간을 미니맵과 팀 점수판 아래에 표시. 0 = 표시 안 함.\n\
+respawn_timer = 1\n\
 # Health as a percent of a nexus tower's health (100 = same, 200 = double).\n\
 # 체력: 쌍둥이 포탑 체력 대비 % (100 = 같음, 200 = 2배).\n\
 hp_pct = 100\n\
@@ -116,6 +121,10 @@ super_size_pct = 30\n\
 # 같은 라인 슈퍼미니언 사이 최소 간격(초) — 웨이브마다 1마리로 맞추는 용도.\n\
 super_gap_sec = 10\n\
 \n\
+# ── Cannon minions / 대포 미니언 ──\n\
+# Cannon minions are a separate mod since v0.3.0: tfm2_cannon_minion (its own settings file).\n\
+# 대포 미니언은 v0.3.0 부터 따로인 모드(tfm2_cannon_minion)다 — 설정도 그 모드 파일에서.\n\
+\n\
 # ── Diagnostics (leave as is) / 진단 (그대로 둘 것) ──\n\
 # fast_path = 1 uses the optimized code path (cached positions, updates only when something changes).\n\
 #   0 = the older, slower path with the same result.\n\
@@ -125,6 +134,16 @@ fast_path = 1\n\
 # perf_log = 1 이면 시간 측정을 로그에 쓴다. 배포판은 로그가 꺼져 있어 아무것도 안 나온다.\n\
 perf_log = 0\n";
 
+const CANNON_HEADER: &str = "# ── Cannon minions / 대포 미니언 ──";
+/// v0.2.1~v0.2.4 가 만든 cfg 의 대포 절 제목 바로 아래에 「모드 분리」 안내 2줄을 넣는다. 이미 있거나 제목이 없으면 None.
+fn mark_cannon_block_moved(text: &str) -> Option<String> {
+    if !text.contains(CANNON_HEADER) || text.contains("tfm2_cannon_minion") { return None; }
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let a = CFG_DEFAULT.find(CANNON_HEADER)? + CANNON_HEADER.len() + 1;
+    let b = CFG_DEFAULT[a..].find("\n\n")? + a;
+    let note = CFG_DEFAULT[a..b].replace('\n', nl);
+    Some(text.replacen(CANNON_HEADER, &format!("{}{}{}", CANNON_HEADER, nl, note), 1))
+}
 /// `lanes = all | top,mid,bot` → 비트(1 탑·2 미드·4 봇). 못 읽으면 None(기본값 유지).
 fn parse_lanes(v: &str) -> Option<u8> {
     let mut m = 0u8;
@@ -146,10 +165,14 @@ fn load_cfg() -> inhib::Cfg {
     let Some(d) = mod_dir() else { return c };
     let dir = format!("{}\\config", d);
     let p = format!("{}\\inhibitor.cfg", dir);
-    let text = match std::fs::read_to_string(&p) {
+    let mut text = match std::fs::read_to_string(&p) {
         Ok(t) => t,
         Err(_) => { let _ = std::fs::create_dir_all(&dir); let _ = std::fs::write(&p, CFG_DEFAULT); CFG_DEFAULT.to_string() }
     };
+    // v0.3.0: 대포 미니언은 tfm2_cannon_minion 모드로 옮겼다 — 옛 cfg 의 대포 절 제목 아래에 안내 2줄을 넣는다(한 번만 · 값 줄은 그대로 두고 무시)
+    if let Some(new) = mark_cannon_block_moved(&text) {
+        if std::fs::write(&p, new.as_bytes()).is_ok() { log("cfg: 대포 절에 '모드 분리' 안내를 넣음"); text = new; }
+    }
     // 옛 판(v0.1.3 이전)이 만든 cfg 에는 lanes 줄이 없다 — 보이게 덧붙인다(값은 기본 all · 다른 줄은 건드리지 않음)
     if !text.lines().any(|l| l.trim_start().starts_with("lanes")) {
         if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&p) {
@@ -181,6 +204,7 @@ fn load_cfg() -> inhib::Cfg {
             "super_gap_sec" => c.super_gap_ticks = (n.clamp(1, 600) as u64) * 60,
             "fast_path" => c.fast_path = n != 0,
             "perf_log" => c.perf_log = n != 0,
+            "respawn_timer" => c.respawn_timer = n != 0,
             _ => {}
         }
     }
@@ -197,6 +221,7 @@ static NEXT_SPAWN: AtomicUsize = AtomicUsize::new(0);
 static PANICS: AtomicU64 = AtomicU64::new(0);
 
 extern "win64" fn mobatick_detour(w: usize, ctx: usize, rng: usize, ev: usize) {
+    status::MOBA_CALLS.fetch_add(1, Ordering::Relaxed);
     let next = NEXT_MOBATICK.load(Ordering::Acquire);
     if next == 0 { return; }
     let pf = perf::on();
@@ -218,6 +243,7 @@ extern "win64" fn mobatick_detour(w: usize, ctx: usize, rng: usize, ev: usize) {
     }
 }
 extern "win64" fn tower_detour(w: usize, vt: usize, rng: usize, ctx: usize, id: u64, ev: usize) {
+    status::TOWER_CALLS.fetch_add(1, Ordering::Relaxed);
     let pf = perf::on();
     let t0 = if pf { perf::now() } else { 0 };
     let skip = catch_unwind(AssertUnwindSafe(|| unsafe { inhib::tower_should_skip(w, vt, ctx, id) })).unwrap_or(false);
@@ -228,6 +254,7 @@ extern "win64" fn tower_detour(w: usize, vt: usize, rng: usize, ctx: usize, id: 
     unsafe { core::mem::transmute::<usize, FnTowerUpd>(next)(w, vt, rng, ctx, id, ev) }
 }
 extern "win64" fn spawn_detour(out: usize, setting: usize, tut: u64, tick: u64, team: u64, line: u64, buffed: u64, melee: u64) -> usize {
+    status::SPAWN_CALLS.fetch_add(1, Ordering::Relaxed);
     let next = NEXT_SPAWN.load(Ordering::Acquire);
     if next == 0 { return 0; }
     let r = unsafe { core::mem::transmute::<usize, FnSpawnMinion>(next)(out, setting, tut, tick, team, line, buffed, melee) };
@@ -242,17 +269,25 @@ fn prologue16(tail: &[u8; 4]) -> [u8; 16] {
     p
 }
 /// 진입부 16B 를 검증하고 앞 12B(push×8)만 옮긴다.
-unsafe fn install_one(name: &str, rva: usize, tail: &[u8; 4], detour: usize, next: &AtomicUsize) -> bool {
+unsafe fn install_one(name: &'static str, rva: usize, tail: &[u8; 4], detour: usize, next: &AtomicUsize) -> bool {
     let full = prologue16(tail);
     // 깨끗하면 16B 전부 일치해야(버전 검증) — 옮기는 건 12B
     let st = hook::entry_state(rva, &full);
     if let hook::Entry::Mismatch(cur) = st {
         log(&format!("HOOK {} SKIP: prologue mismatch rva={:#x} found={:02x?}", name, rva, cur));
+        let (d, owner) = status::describe_entry(hook::exe_base() + rva);
+        status::hook(name, rva, 0, format!("SKIP: entry already patched - {} | owner: {}", d, owner));
         return false;
     }
     match hook::install(rva, &PRO_PUSH8, detour) {
-        Ok((n, mode)) => { next.store(n, Ordering::Release); log(&format!("HOOK {} OK rva={:#x} mode={}", name, rva, mode)); true }
-        Err(e) => { log(&format!("HOOK {} FAIL: {}", name, e)); false }
+        Ok((n, mode)) => {
+            next.store(n, Ordering::Release);
+            log(&format!("HOOK {} OK rva={:#x} mode={}", name, rva, mode));
+            let how = if mode == "clean" { "OK clean".to_string() } else { format!("OK chained after {}", status::owner_of_target(n)) };
+            status::hook(name, rva, detour, how);
+            true
+        }
+        Err(e) => { log(&format!("HOOK {} FAIL: {}", name, e)); status::hook(name, rva, 0, format!("FAIL: {}", e)); false }
     }
 }
 
@@ -296,24 +331,37 @@ fn setup() {
     inhib::FN_ADD_BUFF.store(base + RVA_ADD_BUFF, Ordering::Relaxed);
     inhib::FN_RECALC.store(base + RVA_RECALC, Ordering::Relaxed);
     inhib::VT_MOBA_A.store(base + RVA_VT_MOBA_A, Ordering::Relaxed);
-    if !c.enabled { log("disabled by cfg"); MOBA_INSTALLED.store(true, Ordering::Relaxed); return; }
+    if !c.enabled { log("disabled by cfg"); MOBA_INSTALLED.store(true, Ordering::Relaxed); status::write_now(0); return; }
     unsafe {
         install_one("TOWER_UPDATE", RVA_TOWER_UPDATE, &PRO_TOWER_TAIL, tower_detour as *const () as usize, &NEXT_TOWER);
         install_one("SPAWN_MINION", RVA_SPAWN_MINION, &PRO_SPAWN_TAIL, spawn_detour as *const () as usize, &NEXT_SPAWN);
         ai::install(c);
+        // v0.2.0 부활 타이머: 바닐라 미니맵 렌더 덩어리 진입 훅(뷰 스레드 · 읽기만) — 진입 16B = push×8 + sub rsp,0xC58
+        if c.respawn_timer {
+            install_one("MINIMAP", timer::RVA_MINIMAP, &[0x48, 0x81, 0xec, 0x48], timer::minimap_detour as *const () as usize, &timer::NEXT);
+        } else {
+            status::hook("MINIMAP", timer::RVA_MINIMAP, 0, "OFF (respawn_timer = 0)".into());
+        }
     }
     if let Some(d) = mod_dir() { view::check_assets(&d); }
+    // v0.1.8: 로드되자마자 한 번(post_update 가 안 불려도 「dll 이 올라왔다」는 증거가 남게)
+    status::write_now(0);
 }
 
 struct Ext;
 static FRAME: AtomicU64 = AtomicU64::new(0);
 impl StableExtension for Ext {
     fn on_init(&self, _ctx: &mut StableClient<'_>) { let _ = catch_unwind(setup); }
+    fn post_render(&self, ctx: &mut StableClient<'_>) {
+        if !inhib::cfg().respawn_timer || timer::NEXT.load(Ordering::Relaxed) == 0 { return; }
+        let _ = catch_unwind(AssertUnwindSafe(|| timer::post_render(ctx)));
+    }
     fn post_update(&self, _ctx: &mut StableClient<'_>, _dt: u64) {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             setup();
             let f = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
             if f >= 5 { mobatick_install_tick(); view::install_tick(serpen_loaded()); }
+            status::tick(f);
             if LOG_ENABLED && f % 1800 == 0 {
                 use inhib::*;
                 let r = Ordering::Relaxed;
@@ -330,6 +378,8 @@ impl StableExtension for Ext {
 
 fn init(host: &StableHost) -> StableMod {
     host.log(LogLevel::Info, &format!("{} v{}", MOD_ID, VERSION));
+    // 게임 log.log 는 Info 줄을 남기지 않는다(메인 PC 실측: serpen·level_cap Info 줄 0) → 로드 증거용으로 Warn 한 줄
+    host.log(LogLevel::Warn, &format!("{} v{} loaded (status file: mods\\{}\\inhibitor_status.txt)", MOD_ID, VERSION, MOD_ID));
     let _ = catch_unwind(setup);
     let mut d = StableMod::new(MOD_ID);
     d.set_extension(Ext);
@@ -371,5 +421,24 @@ mod tests {
         let d = inhib::Cfg::default();
         assert_eq!((c.lanes, c.respawn_ticks, c.hp_pct, c.super_attack_mult, c.super_hp_mult),
                    (d.lanes, d.respawn_ticks, d.hp_pct, d.super_attack_mult, d.super_hp_mult));
+    }
+    #[test]
+    fn default_cfg_has_no_cannon_keys() {
+        assert!(!CFG_DEFAULT.lines().any(|l| l.trim_start().starts_with("cannon_")));
+        assert!(CFG_DEFAULT.contains("tfm2_cannon_minion"));
+    }
+    #[test]
+    fn old_cfg_cannon_block_gets_moved_note_once() {
+        for nl in ["\n", "\r\n"] {
+            let old = ["enabled = 1", "# ── Cannon minions / 대포 미니언 ──", "# 1 = some minion waves bring 1 extra cannon", "cannon_minion = 1", "cannon_gold = 300", ""].join(nl);
+            let up = mark_cannon_block_moved(&old).expect("옛 대포 절이면 안내를 넣어야");
+            assert!(up.contains(&format!("대포 미니언 ──{}# Cannon minions are a separate mod since v0.3.0", nl)));
+            assert!(up.contains(&format!("설정도 그 모드 파일에서.{}# 1 = some minion waves", nl)));
+            assert!(up.contains("cannon_gold = 300"), "값 줄은 그대로(대포 모드가 처음 cfg 를 만들 때 가져간다)");
+            assert!(nl == "\n" || !up.replace("\r\n", "").contains('\n'), "줄바꿈 섞이지 않음");
+            assert!(mark_cannon_block_moved(&up).is_none(), "두 번째엔 아무것도 안 함");
+        }
+        assert!(mark_cannon_block_moved(CFG_DEFAULT).is_none());
+        assert!(mark_cannon_block_moved("enabled = 1\n").is_none());
     }
 }

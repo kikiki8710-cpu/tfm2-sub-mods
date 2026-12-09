@@ -9,6 +9,8 @@ League of Legends-style inhibitors for Teamfight Manager 2 5v5 matches.
 - Once both nexus towers are destroyed, the nexus can be attacked, even if inhibitors are alive again.
 - While an inhibitor is down, every enemy minion wave in that lane brings one extra super minion
   (a big armored knight: 2.5x attack, 4x health, +40 defense / magic resist over a melee minion).
+- Cannon minions moved to a separate mod (Cannon Minions, `tfm2_cannon_minion`) in v0.3.0. With both mods on,
+  the super minion takes the cannon's place where the enemy inhibitor is down, like LoL.
 - Destroyed inhibitors come back after 5 minutes. That lane then stops spawning super minions.
 - The AI sieges inhibitors after the second tower and goes for the nexus once both nexus towers are down.
 
@@ -24,9 +26,12 @@ Delete the file to get the defaults back. Main settings:
 - `hp_pct` = 100 (% of a nexus tower)
 - `lock_twin` / `lol_nexus` = 1 (0 = vanilla rules)
 - `super_minion` = 1, `super_attack_pct` = 150, `super_hp_pct` = 300, `super_defence` = 40, `super_magic_resist` = 40
+- Older settings files get the missing lines added on the next start.
+- Cannon lines (`cannon_*`) in a settings file made by v0.2.4 or older are no longer used (a note is added once under that section).
+  The Cannon Minions mod copies those values when it first creates its own settings file.
 
 ## Notes
-- Built for game 0.7.4. Other game versions disable the mod automatically.
+- Built for game 0.8.0. Other game versions disable the mod automatically.
 - Only 5v5 matches change. 2v2, 3v3 and the tutorial stay vanilla.
 - Works together with Elemental & Elder Serpen.
 - Code mod (native DLL, Windows only).

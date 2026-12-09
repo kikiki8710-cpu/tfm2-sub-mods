@@ -12,6 +12,8 @@
 //          비교 표본이 없을 때의 기본값 0.95 도 cfg 값으로. c 상수(0.95 / −0.95) 로드 2곳과 기본값 로드 3곳은
 //          rip-rel disp32 를 우리 상수 칸으로 재지향한다 — 원 상수(.rdata)는 다른 코드도 읽을 수 있어 건드리지 않는다.
 //    파급: 같은 s 가 셀러 바닥가(base·e^{s·t})와 재계약 동료시장 견인 상한(e^s)에도 쓰여 함께 낮아진다.
+//    ⚠0.8.0b: s 를 만드는 래퍼(0x1dd9a90)를 새 임대료 공정가·트레이드 가치 밴드·일일 what-if 도 부른다
+//      → 이 패치가 AI 임대·트레이드 평가에도 닿는다(공유 지점 = REPORT\tfm2_transfer_fix\RE\2026-12-02_0.8.0b-재핀판정.md).
 //
 // ~~② 10분위 연봉 보정 첫 생성 이중 적용~~ → 0.7.1 에서 게임이 호출 순서를 고쳐 v0.2.2 에서 삭제
 //    (0.7.0 판 패치 = 초기값 로드 `movsd xmm6,[rbx+0xa0]` → `xorpd xmm6,xmm6` · RE 2026-11-04_0.7.1-재핀판정-로직대조)
@@ -40,30 +42,30 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MOD_ID: &str = "tfm2_transfer_fix";
 const CFG_NAME: &str = "tfm2_transfer_fix.cfg";
 const LOG_NAME: &str = "tfm2_transfer_fix.txt";
-const GAME_VER: &str = "0.7.4";
+const GAME_VER: &str = "0.8.0";
 
-// ── ① s 식 (0.7.4 · 0.7.2·0.7.3 과 바이트 동일 · c 레지스터 xmm6) ──
-const RVA_S_MAX: usize = 0x1d4efb5;                               // maxsd xmm0, xmm6  (s 하한)
-const ORIG_S_MAX: [u8; 4] = [0xf2, 0x0f, 0x5f, 0xc6];
+// ── ① s 식 (0.8.0 · 함수 0x1903140 · ★c 레지스터가 0.8.0b xmm7 → 0.8.0 xmm6 으로 되돌아감: c 로드 접두·maxsd 바이트 갱신) ──
+const RVA_S_MAX: usize = 0x1903675;                               // maxsd xmm0, xmm6  (s 하한)
+const ORIG_S_MAX: [u8; 4] = [0xf2, 0x0f, 0x5f, 0xc6];            // 0.7.4 c6(xmm6) → 0.8.0b c7(xmm7) → 0.8.0 c6(xmm6)
 const NOP4: [u8; 4] = [0x0f, 0x1f, 0x40, 0x00];                   // nop dword [rax+0]
 
 /// rip-rel 상수 로드 재지향 지점. 명령 = prefix(4B) + disp32, 길이 8B.
 struct RipSite { name: &'static str, rva: usize, prefix: [u8; 4], old_tgt: usize, old_val: f64, slot: usize }
 const RIP_SITES: [RipSite; 5] = [
-    // movsd xmm6,[c]          — s 식의 c (0.95)
-    RipSite { name: "s.c",    rva: 0x1d4efad, prefix: [0xf2, 0x0f, 0x10, 0x35], old_tgt: 0x41845f0, old_val: 0.95,  slot: SLOT_C },
+    // movsd xmm6,[c]          — s 식의 c (0.95)  (접두 0.7.4 f2 0f 10 35 → 0.8.0b f2 0f 10 3d → 0.8.0 f2 0f 10 35)
+    RipSite { name: "s.c",    rva: 0x190366d, prefix: [0xf2, 0x0f, 0x10, 0x35], old_tgt: 0x48e7080, old_val: 0.95,  slot: SLOT_C },
     // addsd xmm0,[-c]         — s 식의 −c (−0.95)
-    RipSite { name: "s.-c",   rva: 0x1d4efb9, prefix: [0xf2, 0x0f, 0x58, 0x05], old_tgt: 0x41b7f60, old_val: -0.95, slot: SLOT_NEGC },
+    RipSite { name: "s.-c",   rva: 0x1903679, prefix: [0xf2, 0x0f, 0x58, 0x05], old_tgt: 0x4909938, old_val: -0.95, slot: SLOT_NEGC },
     // movsd xmm0,[0.95]       — 비교 표본 없음 기본값 ①
-    RipSite { name: "s.def1", rva: 0x1d4ef1e, prefix: [0xf2, 0x0f, 0x10, 0x05], old_tgt: 0x41845f0, old_val: 0.95,  slot: SLOT_DEF },
+    RipSite { name: "s.def1", rva: 0x19035de, prefix: [0xf2, 0x0f, 0x10, 0x05], old_tgt: 0x48e7080, old_val: 0.95,  slot: SLOT_DEF },
     // movsd xmm0,[0.95]       — 비교 표본 없음 기본값 ②
-    RipSite { name: "s.def2", rva: 0x1d4ef46, prefix: [0xf2, 0x0f, 0x10, 0x05], old_tgt: 0x41845f0, old_val: 0.95,  slot: SLOT_DEF },
+    RipSite { name: "s.def2", rva: 0x1903606, prefix: [0xf2, 0x0f, 0x10, 0x05], old_tgt: 0x48e7080, old_val: 0.95,  slot: SLOT_DEF },
     // movapd xmm0,[{0.95,0}]  — 기본값 ③ (16B 정렬 읽기 → 슬롯도 16B 정렬)
-    RipSite { name: "s.def3", rva: 0x1d4f10c, prefix: [0x66, 0x0f, 0x28, 0x05], old_tgt: 0x422af00, old_val: 0.95,  slot: SLOT_DEF },
+    RipSite { name: "s.def3", rva: 0x19037cc, prefix: [0x66, 0x0f, 0x28, 0x05], old_tgt: 0x4910b50, old_val: 0.95,  slot: SLOT_DEF },
 ];
 
-// ── ② 배율 함수 입구 (0.7.4 · 0.7.2·0.7.3 과 바이트 동일) ──
-const RVA_P_FN: usize = 0x18ca7c0;
+// ── ② 배율 함수 입구 (0.8.0b · 0.7.2~0.7.4 와 진입 16B 동일) ──
+const RVA_P_FN: usize = 0x16840f0;
 const ORIG_P_FN: [u8; 9] = [0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x48]; // push r14/rsi/rdi/rbx ; sub rsp,0x48
 const STOLEN: usize = 5;                                                           // 위 push 4개 = 위치 무관 명령
 
@@ -140,7 +142,7 @@ impl Default for Cfg {
 }
 
 const CFG_TEMPLATE: &str = "\
-# tfm2_transfer_fix 설정 (게임 0.7.4)
+# tfm2_transfer_fix 설정 (게임 0.8.0)
 # 형식: 키 = 값   (# 로 시작하는 줄은 무시. 고친 뒤 게임을 다시 켜야 적용)
 
 # ① AI 판매 호가 하한 제거 (1 = 켬, 0 = 끔)

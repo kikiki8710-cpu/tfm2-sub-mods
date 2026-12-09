@@ -1,12 +1,12 @@
 //! custom_tier_assignment — 챔피언 정보 화면 '나만의 티어 분류' (daram2 원작 · 0.6.0 stable 포팅 2026-09-17).
 //! 원작(클래식): .ui 오버라이드(버튼 3 + 설정 패널), db 직접 읽기(champion_info·pre_patch_data·champion_patch_statistics), post_render 이름 색칠.
 //! stable 판:
-//!   · 버튼 3개 = `champion_info.data.action_buttons` 아래 스폰(x 790/1000/1104 — 게임 위임·초기화 버튼과 value_mode 사이 빈 공간)
+//!   · 버튼 3개 = ~~`champion_info.data.action_buttons` 아래 x 790/1000/1104~~ → ★0.8.0 `champion_info.data` 아래 필터 줄(y 52) x 1050/1224/1298 (0.8.0 item_build 버튼이 옛 자리를 차지)
 //!   · 설정 패널 = `champion_info` 아래 `cta_panel:color`(980×724, 중앙) — 값 라벨은 `ui_set_text` 로 갱신(원작은 21개 라벨 스위치)
 //!   · 스탯 = 클라 `champion_brief(name)`(stat/growth/category, 현재 패치값) + 공속/사거리 = 번들 `asset/base/setting/champion_info` 시트(기본값; 모드 챔프는 0)
 //!   · 경기 성적 = **서버**에서 LeagueCompetition/TournamentCompetition 레코드 `statistics[athlete].champion_detail{matches,wins}` 집계
 //!     (클라는 Match 류 레코드가 0개 — 서버 전용). 밴률 = 대회 matches → Match.replays → MatchReplay.blue_ban/red_ban 집계(세트 수 분모).
-//!   · 티어 쓰기 = 서버 `team_set_json(team,"champion_tiers",…)` + `team_sync::unicast_team`(즉시 반영)
+//!   · 티어 쓰기 = 서버 `team_set_json(team,"champion_line_tiers",…)`(★0.8.0~ · 다섯 라인 같은 값 · 구 "champion_tiers" 는 로드 때 비워지는 레거시) + `team_sync::unicast_team`(즉시 반영)
 //!   · 버프/너프 색칠 = 현재 brief vs 번들 시트 기본값(6 스탯) → 카드 `name` 라벨 color
 //! 흐름: 클라가 (config + 챔프별 [카테고리, stat_norm]) 을 `send_command("cta_apply")` → 서버가 성적 혼합·컷오프·쓰기·유니캐스트 → `cta_result` 이벤트.
 //! 설정 = mods\custom_tier_assignment\custom_tier_assignment.cfg (key=value).
@@ -30,6 +30,10 @@ const MOD_ID: &str = "custom_tier_assignment";
 const DBG: bool = false; // 09-19 확정 배포(진단 시 true)
 const VIEW: &str = "main.top.right.champion_info";
 const ACTIONS: &str = "main.top.right.champion_info.data.action_buttons";
+/// ★0.8.0: 버튼 3개의 부모. 0.8.0 이 action_buttons 의 x 790..1185 에 「우리 팀 아이템 구성」(item_build) 버튼을 새로 넣어
+///   예전 자리(x 790/1000/1104)가 그 버튼을 덮었다(틈으로 글자 「ㅇ」 이 「0」 처럼 보임). 새 필터 줄(data y 52)의 빈칸 x 1050..1370 으로 옮긴다
+///   — 기본 layout 은 champion_tier_line(x 0..200)만, _d layout 은 x 0..1040·1380..1600 을 쓴다(두 판 모두 빈칸).
+const BTN_PARENT: &str = "main.top.right.champion_info.data";
 const CARDS: &str = "main.top.right.champion_info.data.champions.contents";
 const CMD: &str = "cta_apply";
 const EVT: &str = "cta_result";
@@ -333,7 +337,7 @@ fn compute_tints(ctx: &StableClient<'_>) -> HashMap<String, i8> {
 
 // ───────── UI 소스 ─────────
 fn btn(id: &str, x: i32, w: i32, text: &str) -> String {
-    format!("{}:color_icon_button {{ @\"asset/base/style/main#tertiary_button\"; x: {}px; y: 0px; width: {}px; height: 40px; text: {{ text: \"{}\"; size: 16; align_x: Center; align_y: Center; }} }}", id, x, w, text)
+    format!("{}:color_icon_button {{ @\"asset/base/style/main#tertiary_button\"; x: {}px; y: 52px; width: {}px; height: 40px; text: {{ text: \"{}\"; size: 16; align_x: Center; align_y: Center; }} }}", id, x, w, text)
 }
 /// 패널 행: name 라벨 + [-] + 값 + [+]  (x0 = 열 시작)
 fn row_src(key: &str, x0: i32, y: i32) -> String {
@@ -427,16 +431,16 @@ impl StableExtension for Ext {
                 lang_tick(ctx);
                 *TINTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(compute_tints(ctx));
             }
-            let (b_cls, b_cfg, b_col, panel, tst) = (format!("{}.cta_btn", ACTIONS), format!("{}.cta_cfg", ACTIONS), format!("{}.cta_color", ACTIONS), format!("{}.cta_panel", VIEW), format!("{}.data.cta_toast", VIEW));
+            let (b_cls, b_cfg, b_col, panel, tst) = (format!("{}.cta_btn", BTN_PARENT), format!("{}.cta_cfg", BTN_PARENT), format!("{}.cta_color", BTN_PARENT), format!("{}.cta_panel", VIEW), format!("{}.data.cta_toast", VIEW));
             // ★0.7.2 i18n: 언어가 ko↔en 으로 바뀌었으면 스폰 5개를 한꺼번에 지운다 → 바로 아래(cta_btn 없음) 가 새 언어로 5개를 다시 스폰(클릭 핸들러는 경로 키라 그대로 유효).
             if LANG_DIRTY.swap(false, Ordering::Relaxed) {
                 log("게임 언어 변경 → 버튼·패널·토스트 재스폰");
                 for n in [&b_cls, &b_cfg, &b_col, &panel, &tst] { if ctx.ui_exists(n) { ctx.ui_remove_node(n); } }
             }
             if !ctx.ui_exists(&b_cls) {
-                let o1 = ctx.ui_spawn_source(ACTIONS, &btn("cta_btn", 790, 200, t("classify")));
-                let o2 = ctx.ui_spawn_source(ACTIONS, &btn("cta_cfg", 1000, 96, t("settings")));
-                let o3 = ctx.ui_spawn_source(ACTIONS, &btn("cta_color", 1104, 90, if cfg().name_color >= 0.5 { t("color_on") } else { t("color_off") }));
+                let o1 = ctx.ui_spawn_source(BTN_PARENT, &btn("cta_btn", 1050, 170, t("classify")));
+                let o2 = ctx.ui_spawn_source(BTN_PARENT, &btn("cta_cfg", 1224, 70, t("settings")));
+                let o3 = ctx.ui_spawn_source(BTN_PARENT, &btn("cta_color", 1298, 72, if cfg().name_color >= 0.5 { t("color_on") } else { t("color_off") }));
                 let o4 = ctx.ui_spawn_source(VIEW, &panel_src());
                 // 토스트 = 카드 목록 하단에 5초 오버레이(배경 상자 + 라벨). action_buttons 행엔 빈 자리가 없다.
                 let o5 = ctx.ui_spawn_source("main.top.right.champion_info.data", "cta_toast:empty { x: 500px; y: 492px; width: 900px; height: 30px; z: 900; visible: false;\n  #bg:color { ignore_event: true; width: 100%; height: 100%; color: #161721f0; rounding: Uniform { rounding: 8; } }\n  #t:label { @\"asset/base/style/main#bold_label\"; ignore_event: true; width: 100%; height: 100%; size: 14; color: #4dd999ff; align_x: Center; align_y: Center; text: \"\"; }\n}");
@@ -604,13 +608,20 @@ fn apply(ctx: &mut StableServerCtx<'_>, cmd: &StableCommand<'_>) -> String {
         }
     }
     // 쓰기: 기존 맵 병합
-    let cur = ctx.team_get_json(team, "champion_tiers").unwrap_or_else(|| "{}".into());
+    // ★0.8.0 라인별 티어: 게임은 Team.champion_line_tiers(HashMap<String,[ChampionTier;5]> · JSON {"챔프":["S","S","S","S","S"]})만 쓴다.
+    //   구 "champion_tiers"(=legacy_champion_tiers)는 세이브 로드 때 0x16d5e10 이 line 에 없는 챔프만 [t;5] 로 옮기고 비운다 → 거기에 쓰면 화면·AI 에 안 보임.
+    //   이 모드는 챔프당 티어 1개라 다섯 라인에 같은 값을 쓴다(라인별 차등 없음 — 한계 = REPORT 03). 근거 = mods_report\custom_tier_assignment\RE\2026-12-09_0.8.0-라인별티어-영향.md
+    let cur = ctx.team_get_json(team, "champion_line_tiers").unwrap_or_else(|| "{}".into());
     let mut map: serde_json::Map<String, Value> = serde_json::from_str::<Value>(&cur).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
     let mut cnt = [0usize; 5];
-    for (name, tier) in &tiers { map.insert(name.clone(), Value::String(tier.to_string())); cnt[match *tier { "S" => 0, "A" => 1, "B" => 2, "C" => 3, _ => 4 }] += 1; }
+    for (name, tier) in &tiers {
+        map.insert(name.clone(), Value::Array(vec![Value::String(tier.to_string()); 5]));
+        cnt[match *tier { "S" => 0, "A" => 1, "B" => 2, "C" => 3, _ => 4 }] += 1;
+    }
     let body = Value::Object(map).to_string();
-    let ok = ctx.team_set_json(team, "champion_tiers", &body);
-    if !ok { return if ko() { format!("오류: champion_tiers 쓰기 거부({}B)", body.len()) } else { format!("Error: champion_tiers write rejected ({}B)", body.len()) }; }
+    let ok = ctx.team_set_json(team, "champion_line_tiers", &body);
+    log(&format!("[server] champion_line_tiers set_json ok={} {}B", ok, body.len()));
+    if !ok { return if ko() { format!("오류: champion_line_tiers 쓰기 거부({}B)", body.len()) } else { format!("Error: champion_line_tiers write rejected ({}B)", body.len()) }; }
     let ts = std::time::Instant::now();
     let sync = match team_sync::unicast_team(ctx, team) { Ok(m) => { log(&format!("[server] sync: {}", m)); "" } Err(e) => { log(&format!("[server] sync 실패: {}", e)); t("sync_later") } };
     log(&format!("[t][server] set_json+sync {}ms", ts.elapsed().as_millis()));

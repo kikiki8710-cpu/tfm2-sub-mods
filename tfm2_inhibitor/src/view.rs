@@ -11,7 +11,7 @@ use crate::mem::*;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-pub const RVA_KEYRES: usize = 0x238b840;
+pub const RVA_KEYRES: usize = 0x26bb670;
 pub const PRO_KEYRES: [u8; 16] = [0x55, 0x56, 0x57, 0x48, 0x83, 0xec, 0x70, 0x48, 0x8d, 0x6c, 0x24, 0x70, 0x48, 0xc7, 0x45, 0xf8];
 
 const K_BLUE_TOWER: &[u8] = b"asset/base/aseprite_resources/ingame/blue_tower";
@@ -20,13 +20,14 @@ const K_MINION: &[u8] = b"asset/base/aseprite_resources/UI_aseprite/minion";
 const K_BI: &[u8] = b"asset/tfm2_inhibitor/s/bi";
 const K_RI: &[u8] = b"asset/tfm2_inhibitor/s/ri";
 const K_SM: &[u8] = b"asset/tfm2_inhibitor/s/sm";
-const SUPER_BUFF: &[u8] = b"inhibitor_super_minion";
+const SUPER_BUFF: &[u8] = crate::inhib::SUPER_BUFF_NAME;
 
-const VE_X: usize = 0x17C;
-const VE_Y: usize = 0x180;
-const VE_BUFF_PTR: usize = 0xB8;
-const VE_BUFF_LEN: usize = 0xC0;
-const VE_BUFF_STRIDE: usize = 0x28;
+// VE(뷰 개체) 0.8.0b·0.8.0 같음(KEYRES 오퍼랜드 diff 0) — 0.7.4 대비 0x20~ 구간 +0xA0 · 위치 구간 +0xC0 (근거 RE\2026-12-02_0.8.0b-재핀판정.md §inhibitor VE)
+const VE_X: usize = 0x23C;          // 0.7.4 0x17C
+const VE_Y: usize = 0x240;          // 0.7.4 0x180
+const VE_BUFF_PTR: usize = 0x158;   // 0.7.4 0xB8 (신 KEYRES 가 같은 Vec 을 a2[0x2B]/a2[0x2C] 로 읽음)
+const VE_BUFF_LEN: usize = 0x160;   // 0.7.4 0xC0
+const VE_BUFF_STRIDE: usize = 0x28; // 그대로(원소 이름 +8/+0x10 그대로)
 
 pub static INHIB_ART: AtomicBool = AtomicBool::new(false);
 pub static SUPER_ART: AtomicBool = AtomicBool::new(false);
@@ -57,9 +58,12 @@ unsafe fn swap(out: usize, ve: usize) {
         N_SWAP_INHIB.fetch_add(1, Ordering::Relaxed);
         if team == 0 { K_BI } else { K_RI }
     } else if key == K_MINION {
-        if !SUPER_ART.load(Ordering::Relaxed) || !has_super_buff(ve) { return; }
-        N_SWAP_SUPER.fetch_add(1, Ordering::Relaxed);
-        K_SM
+        if SUPER_ART.load(Ordering::Relaxed) && has_buff(ve, SUPER_BUFF) {
+            N_SWAP_SUPER.fetch_add(1, Ordering::Relaxed);
+            K_SM
+        } else {
+            return;
+        }
     } else {
         return;
     };
@@ -74,15 +78,16 @@ unsafe fn is_inhib_ve(ve: usize, team: usize) -> bool {
     crate::inhib::is_inhib_pos(team, (x.round() as u64, y.round() as u64))
 }
 
-unsafe fn has_super_buff(ve: usize) -> bool {
+unsafe fn has_buff(ve: usize, name: &[u8]) -> bool {
+    if name.len() > 32 { return false; }
     let (Some(p), Some(n)) = (rd_u64(ve + VE_BUFF_PTR), rd_u64(ve + VE_BUFF_LEN)) else { return false };
     if n == 0 || n > 64 || !ptr_ok(p as usize) { return false; }
     for i in 0..n as usize {
         let e = p as usize + i * VE_BUFF_STRIDE;
         let (Some(np), Some(nl)) = (rd_u64(e + 8), rd_u64(e + 0x10)) else { return false };
-        if nl as usize != SUPER_BUFF.len() || !ptr_ok(np as usize) { continue; }
+        if nl as usize != name.len() || !ptr_ok(np as usize) { continue; }
         let mut b = [0u8; 32];
-        if rd_bytes(np as usize, &mut b[..SUPER_BUFF.len()]) && &b[..SUPER_BUFF.len()] == SUPER_BUFF { return true; }
+        if rd_bytes(np as usize, &mut b[..name.len()]) && &b[..name.len()] == name { return true; }
     }
     false
 }
@@ -95,23 +100,42 @@ pub fn check_assets(mod_dir: &str) {
     crate::log(&format!("view assets: inhibitor={} super_minion={}", INHIB_ART.load(Ordering::Relaxed), SUPER_ART.load(Ordering::Relaxed)));
 }
 
+pub fn art_inhib() -> bool { INHIB_ART.load(Ordering::Relaxed) }
+pub fn art_super() -> bool { SUPER_ART.load(Ordering::Relaxed) }
+
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static WAIT: AtomicU64 = AtomicU64::new(0);
 /// post_update 에서 매 프레임 호출 — 1회 설치 확정 뒤 no-op.
 pub fn install_tick(serpen_loaded: bool) {
     if INSTALLED.load(Ordering::Relaxed) { return; }
-    if !INHIB_ART.load(Ordering::Relaxed) && !SUPER_ART.load(Ordering::Relaxed) { INSTALLED.store(true, Ordering::Relaxed); return; }
+    if !INHIB_ART.load(Ordering::Relaxed) && !SUPER_ART.load(Ordering::Relaxed) {
+        INSTALLED.store(true, Ordering::Relaxed);
+        crate::status::hook("KEYRES", RVA_KEYRES, 0, "OFF (art files missing in s\\ - inhibitors look like nexus towers)".into());
+        return;
+    }
     let w = WAIT.fetch_add(1, Ordering::Relaxed);
     let st = unsafe { crate::hook::entry_state(RVA_KEYRES, &PRO_KEYRES) };
     let go = match st {
         crate::hook::Entry::Foreign(_) => true,
         crate::hook::Entry::Clean => !serpen_loaded || w >= 600,
-        crate::hook::Entry::Mismatch(cur) => { crate::log(&format!("HOOK KEYRES SKIP: prologue mismatch found={:02x?}", cur)); INSTALLED.store(true, Ordering::Relaxed); return; }
+        crate::hook::Entry::Mismatch(cur) => {
+            crate::log(&format!("HOOK KEYRES SKIP: prologue mismatch found={:02x?}", cur));
+            let (d, owner) = crate::status::describe_entry(crate::hook::exe_base() + RVA_KEYRES);
+            crate::status::hook("KEYRES", RVA_KEYRES, 0, format!("SKIP: entry already patched - {} | owner: {}", d, owner));
+            INSTALLED.store(true, Ordering::Relaxed);
+            return;
+        }
     };
     if !go { return; }
     INSTALLED.store(true, Ordering::Relaxed);
-    match unsafe { crate::hook::install(RVA_KEYRES, &PRO_KEYRES[..12], keyres_detour as *const () as usize) } {
-        Ok((n, mode)) => { NEXT.store(n, Ordering::Release); crate::log(&format!("HOOK KEYRES OK mode={} after {} frames", mode, w)); }
-        Err(e) => crate::log(&format!("HOOK KEYRES FAIL: {}", e)),
+    let det = keyres_detour as *const () as usize;
+    match unsafe { crate::hook::install(RVA_KEYRES, &PRO_KEYRES[..12], det) } {
+        Ok((n, mode)) => {
+            NEXT.store(n, Ordering::Release);
+            crate::log(&format!("HOOK KEYRES OK mode={} after {} frames", mode, w));
+            let how = if mode == "clean" { "OK clean".to_string() } else { format!("OK chained after {}", crate::status::owner_of_target(n)) };
+            crate::status::hook("KEYRES", RVA_KEYRES, det, how);
+        }
+        Err(e) => { crate::log(&format!("HOOK KEYRES FAIL: {}", e)); crate::status::hook("KEYRES", RVA_KEYRES, 0, format!("FAIL: {}", e)); }
     }
 }

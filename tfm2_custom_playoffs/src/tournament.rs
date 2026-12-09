@@ -1,4 +1,4 @@
-use crate::format::{Bracket, Format, Seed};
+use crate::format::{Bracket, Fixture, Format, Seed, Slot};
 use crate::native::Game;
 use crate::season::{self, get, load_match, CupSchedule, Day, Schedule};
 use mod_api_stable::{RecordKindV1 as Kind, StableServerCtx};
@@ -8,6 +8,10 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 const RULE_PREFIX: &str = "cup_rules.v1.";
+/// ★v0.2.15 2팀 진출 플레이인이 든 규칙은 이 키에 둔다. v0.2.14 이하는 `cup_rules.v1.` 만 읽어 이 규칙을 아예 못 본다 —
+/// 같은 키에 두면 옛 판이 `second_seed` 를 버린 채 읽어 참가팀 수 검증에 실패하고, 옛 `refresh` 는 그 자리에서 멈춰
+/// **다른 국제대회 규칙 갱신까지** 멈춘다(`rule.validate()?`). 키를 나누면 옛 판에선 이 규칙만 빠진다.
+const RULE_PREFIX_V2: &str = "cup_rules.v2.";
 pub const MAX_CUP_ENTRANTS: Seed = 24;
 pub const MAX_PLAY_IN_TEAMS: Seed = 8;
 
@@ -145,6 +149,10 @@ pub fn berths(ctx: &StableServerCtx<'_>, tournament: usize) -> Option<Berths> {
 pub struct PlayIn {
     pub bracket: Bracket,
     pub main_seed: Seed,
+    /// ★v0.2.15 2팀 진출: 플레이인 결승을 치르지 않고 결승의 두 자리(slots[0] → `main_seed`, slots[1] → 이 자리)가 본선으로 간다.
+    /// None = 1팀 진출(결승 승자 → `main_seed`, v0.2.14 까지와 같음).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_seed: Option<Seed>,
 }
 
 impl PlayIn {
@@ -155,18 +163,74 @@ impl PlayIn {
         {
             return Err(crate::lang::l("플레이인 참가 팀 수 또는 본선 진출 자리를 확인하세요.", "Check the play-in team count or the main-stage slot for its winner.").into());
         }
+        if let Some(second) = self.second_seed {
+            if !(1..=main_teams).contains(&second) || second == self.main_seed {
+                return Err(crate::lang::l("플레이인 두 진출팀의 본선 자리를 서로 다르게 고르세요.", "Pick two different main-stage slots for the two play-in qualifiers.").into());
+            }
+            let last = self.bracket.matches.last().expect("validated bracket has a final");
+            if last.slots.iter().any(|slot| matches!(slot, Slot::Seed(_))) {
+                return Err(crate::lang::l(
+                    "플레이인에서 2팀이 진출하려면 결승의 두 자리가 모두 앞 경기 결과여야 합니다. 플레이인 팀 수를 늘리세요.",
+                    "For two play-in qualifiers both final slots must come from earlier matches. Add more play-in teams.",
+                ).into());
+            }
+        }
         Ok(())
     }
 
+    /// 본선에 올라가는 팀 수(1 또는 2)
+    pub fn advance(&self) -> usize {
+        1 + usize::from(self.second_seed.is_some())
+    }
+
+    /// 실제로 치르는 플레이인 경기 — 2팀 진출이면 결승을 뺀다.
+    pub fn played(&self) -> &[Fixture] {
+        let matches = &self.bracket.matches[..];
+        if self.second_seed.is_some() { &matches[..matches.len().saturating_sub(1)] } else { matches }
+    }
+
+    /// 치르는 경기의 라운드 수
+    pub fn rounds(&self) -> usize {
+        self.played().last().map_or(0, |fixture| usize::from(fixture.round))
+    }
+
+    /// 치르는 경기만 남긴 대진(순위 화면 대진표용 · 2팀 진출이면 끝이 두 갈래라 `Bracket::validate` 는 통과하지 않는다)
+    pub fn played_bracket(&self) -> Bracket {
+        Bracket { seeds: self.bracket.seeds, matches: self.played().to_vec() }
+    }
+
+    /// 플레이인에서 본선으로 가는 (본선 자리, 플레이인 대진 안 출처) — 1팀 진출 = [(main_seed, 결승 승자)]
+    pub fn exits(&self) -> Vec<(Seed, Slot)> {
+        let count = self.bracket.matches.len();
+        match (self.second_seed, self.bracket.matches.last()) {
+            (Some(second), Some(last)) => vec![(self.main_seed, last.slots[0]), (second, last.slots[1])],
+            _ => vec![(self.main_seed, Slot::Winner(count))],
+        }
+    }
+
+    pub fn is_exit(&self, seed: Seed) -> bool {
+        seed == self.main_seed || self.second_seed == Some(seed)
+    }
+
+    /// 본선 직행 자리 → 참가팀 목록 칸(플레이인 진출 자리는 None)
     pub fn direct_index(&self, seed: Seed) -> Option<usize> {
-        (seed != self.main_seed).then(|| usize::from(seed - 1) - usize::from(seed > self.main_seed))
+        if self.is_exit(seed) {
+            return None;
+        }
+        let before = [Some(self.main_seed), self.second_seed].into_iter().flatten().filter(|&exit| exit < seed).count();
+        Some(usize::from(seed - 1) - before)
+    }
+
+    /// 본선 직행 자리를 참가팀 목록 순서대로
+    pub fn direct_seeds(&self, main_teams: Seed) -> Vec<Seed> {
+        (1..=main_teams).filter(|&seed| !self.is_exit(seed)).collect()
     }
 }
 
 pub fn entrant_count(format: &Format, play_in: Option<&PlayIn>) -> usize {
     usize::from(format.entrants())
         + play_in.map_or(0, |stage| {
-            usize::from(stage.bracket.seeds.saturating_sub(1))
+            usize::from(stage.bracket.seeds).saturating_sub(stage.advance())
         })
 }
 
@@ -190,17 +254,52 @@ impl Rule {
     }
 }
 
-pub fn current_rule(ctx: &StableServerCtx<'_>, id: usize) -> Option<Rule> {
-    serde_json::from_str(&ctx.save_get_string(&format!("{RULE_PREFIX}{id}"))?).ok()
+fn rule_key(id: usize, rule: &Rule) -> String {
+    let two = rule.play_in.as_ref().is_some_and(|stage| stage.second_seed.is_some());
+    format!("{}{id}", if two { RULE_PREFIX_V2 } else { RULE_PREFIX })
 }
 
-fn store_rule(ctx: &mut StableServerCtx<'_>, id: usize, rule: &Rule) -> Result<(), String> {
-    let key = format!("{RULE_PREFIX}{id}");
-    if serde_json::to_string(rule).is_ok_and(|json| ctx.save_set_string(&key, &json)) {
-        Ok(())
-    } else {
-        Err(crate::lang::l("국제대회 설정을 세이브에 기록하지 못했습니다.", "Could not write the international rules to the save.").into())
+fn read_rule(ctx: &StableServerCtx<'_>, key: &str) -> Option<Rule> {
+    serde_json::from_str(&ctx.save_get_string(key)?).ok()
+}
+
+/// 저장된 국제대회 규칙(v2 키 우선)
+pub fn current_rule(ctx: &StableServerCtx<'_>, id: usize) -> Option<Rule> {
+    read_rule(ctx, &format!("{RULE_PREFIX_V2}{id}")).or_else(|| read_rule(ctx, &format!("{RULE_PREFIX}{id}")))
+}
+
+/// 규칙이 저장된 국제대회 id(v1·v2 키 합침)
+fn rule_ids(ctx: &StableServerCtx<'_>) -> BTreeSet<usize> {
+    ctx.save_keys().iter()
+        .filter_map(|key| key.strip_prefix(RULE_PREFIX_V2).or_else(|| key.strip_prefix(RULE_PREFIX))?.parse::<usize>().ok())
+        .collect()
+}
+
+/// ★v0.2.11 이 국제대회 회차(TournamentCompetition)에 적용된 규칙의 플레이인 — v0.2.10 이하로 적용해 계획에 플레이인 대진이
+/// 없는 세이브의 순위 화면 대진표용. 적용 뒤 규칙을 바꿨을 수 있어 호출자가 경기 수를 맞춰 본다.
+pub(crate) fn applied_play_in(ctx: &StableServerCtx<'_>, competition: usize) -> Option<PlayIn> {
+    rule_ids(ctx).into_iter()
+        .filter_map(|id| current_rule(ctx, id))
+        .find(|rule| rule.applied == Some(competition))?
+        .play_in
+}
+
+pub(crate) fn store_rule(ctx: &mut StableServerCtx<'_>, id: usize, rule: &Rule) -> Result<(), String> {
+    let key = rule_key(id, rule);
+    if !serde_json::to_string(rule).is_ok_and(|json| ctx.save_set_string(&key, &json)) {
+        return Err(crate::lang::l("국제대회 설정을 세이브에 기록하지 못했습니다.", "Could not write the international rules to the save.").into());
     }
+    // 다른 쪽 키에 남은 옛 규칙을 치운다(1팀 ↔ 2팀 진출을 바꿨을 때). 지우지 못하면 읽을 수 없는 값으로 덮는다
+    // (옛 판·새 판 모두 읽기 실패 = 규칙 없음으로 본다).
+    for prefix in [RULE_PREFIX, RULE_PREFIX_V2] {
+        let other = format!("{prefix}{id}");
+        if other != key && ctx.save_get_string(&other).is_some()
+            && !ctx.save_remove_key(&other) && !ctx.save_set_string(&other, "")
+        {
+            return Err(crate::lang::l("이전 국제대회 설정을 지우지 못했습니다.", "Could not remove the previous international rules.").into());
+        }
+    }
+    Ok(())
 }
 
 fn cup_type(ctx: &StableServerCtx<'_>, tournament: usize) -> Result<u8, String> {
@@ -221,7 +320,7 @@ fn latest_competition(
     Ok(competitions.last().copied())
 }
 
-fn regular_positions(ctx: &StableServerCtx<'_>, competition: usize) -> Result<Vec<usize>, String> {
+pub(crate) fn regular_positions(ctx: &StableServerCtx<'_>, competition: usize) -> Result<Vec<usize>, String> {
     let standings: BTreeMap<usize, BTreeMap<String, i64>> =
         get(ctx, Kind::LeagueCompetition, competition, "standings")?;
     let mut standings: Vec<_> = standings.into_iter().collect();
@@ -348,26 +447,38 @@ fn resolve_entrants(
     Ok(result.into_iter().flatten().collect())
 }
 
+/// try_schedule 결과
+enum Outcome {
+    /// 이번 대회에 규칙을 적용했다 (대회 id, 안내 문구)
+    Applied(usize, String),
+    /// ★v0.2.10 이번 대회는 이미 시작돼(경기가 진행됐거나 날짜가 지났다) 다시는 적용할 수 없다 — 다음 대회를 기다린다.
+    /// 되돌릴 수 없는 상태만 여기로 온다(경기 상태는 Wait 로 돌아가지 않고 날짜는 앞으로만 간다).
+    Started(usize),
+    /// 아직 판단할 수 없다(대진 생성 전·날짜 미정 등) — 다음 틱에 다시 본다.
+    Waiting,
+}
+
 fn try_schedule(
     ctx: &mut StableServerCtx<'_>,
     id: usize,
     rule: &Rule,
-) -> Result<Option<(usize, String)>, String> {
+) -> Result<Outcome, String> {
     let Some(competition) = latest_competition(ctx, id)? else {
-        return Ok(None);
+        return Ok(Outcome::Waiting);
     };
     if Some(competition) == rule.skip || Some(competition) == rule.applied {
-        return Ok(None);
+        return Ok(Outcome::Waiting);
     }
-    let record: Value = get(ctx, Kind::TournamentCompetition, competition, "")?;
-    if record.get("finalized").and_then(Value::as_bool) != Some(false) {
-        return Ok(None);
+    // ★v0.2.10 대회 레코드 전체는 적용할 때만 읽는다(매 틱 확인은 필드만)
+    let finalized: Value = get(ctx, Kind::TournamentCompetition, competition, "finalized")?;
+    if finalized.as_bool() != Some(false) {
+        return Ok(Outcome::Waiting);
     }
     let mut old = vec![];
     for field in ["group_matches", "tournament_matches"] {
-        let ids = record
-            .get(field)
-            .and_then(Value::as_array)
+        let ids: Value = get(ctx, Kind::TournamentCompetition, competition, field)?;
+        let ids = ids
+            .as_array()
             .ok_or(crate::lang::l("국제대회 경기 목록을 읽을 수 없습니다.", "Cannot read the international match list."))?;
         for id in ids {
             let id = id.as_u64().ok_or(crate::lang::l("국제대회 경기 ID를 읽을 수 없습니다.", "Cannot read an international match id."))?;
@@ -375,16 +486,20 @@ fn try_schedule(
         }
     }
     if old.is_empty() {
-        return Ok(None);
+        return Ok(Outcome::Waiting);
     }
     let game = Game::open(ctx)?;
     let today = Day::native(game.date().ok_or(crate::lang::l("현재 게임 날짜를 읽을 수 없습니다.", "Cannot read the current game date."))?);
-    if old
-        .iter()
-        .any(|(game, _)| !game.editable() || Day::read(&game.date).is_none_or(|date| date <= today))
-    {
-        return Ok(None);
+    // 시작된 경기·지난 날짜는 되돌릴 수 없다 → 이 대회는 포기(Started). 날짜를 못 읽는 경기는 나중에 정해질 수 있어 Waiting.
+    if old.iter().any(|(game, _)| {
+        !game.editable() || Day::read(&game.date).is_some_and(|date| date <= today)
+    }) {
+        return Ok(Outcome::Started(competition));
     }
+    if old.iter().any(|(game, _)| Day::read(&game.date).is_none()) {
+        return Ok(Outcome::Waiting);
+    }
+    let record: Value = get(ctx, Kind::TournamentCompetition, competition, "")?;
     let final_day = game
         .cup_deadline(cup_type(ctx, id)?)
         .map(Day::native)
@@ -412,7 +527,7 @@ fn try_schedule(
         }),
     };
     let message = season::apply_schedule(ctx, &game, schedule, rule.format.clone())?;
-    Ok(Some((competition, message)))
+    Ok(Outcome::Applied(competition, message))
 }
 
 pub fn apply(
@@ -434,11 +549,16 @@ pub fn apply(
     };
     rule.validate()?;
     let message = match try_schedule(ctx, id, &rule)? {
-        Some((competition, message)) => {
+        Outcome::Applied(competition, message) => {
             rule.applied = Some(competition);
             message
         }
-        None => {
+        Outcome::Started(comp) => {
+            // ★v0.2.10 이미 시작된 대회는 그대로 두고 다음 대회를 기다린다(refresh 가 매 틱 다시 읽지 않게 기록)
+            rule.skip = Some(comp);
+            crate::lang::l("국제대회 규칙을 저장했습니다. 새 대진이 생성되면 자동 적용됩니다.", "International rules saved. They apply automatically when the new bracket is drawn.").into()
+        }
+        Outcome::Waiting => {
             // A competition that already started is left playable while the next edition is queued.
             if let Some(comp) = latest_competition(ctx, id)? {
                 let finished: bool = get(ctx, Kind::TournamentCompetition, comp, "finalized")?;
@@ -454,19 +574,35 @@ pub fn apply(
 }
 
 pub fn refresh(ctx: &mut StableServerCtx<'_>) -> Result<(), String> {
-    let keys = ctx.save_keys();
-    for id in keys
-        .iter()
-        .filter_map(|key| key.strip_prefix(RULE_PREFIX)?.parse::<usize>().ok())
+    // ★v0.2.15 규칙 하나가 틀려도 나머지 대회는 계속 갱신한다(전: 첫 오류에서 `?` 로 멈춰 뒤 대회 규칙이 적용되지 않았다).
+    let mut errors = vec![];
+    for id in rule_ids(ctx) {
+        if let Err(error) = refresh_one(ctx, id) {
+            errors.push(error);
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+}
+
+fn refresh_one(ctx: &mut StableServerCtx<'_>, id: usize) -> Result<(), String> {
     {
         let Some(mut rule) = current_rule(ctx, id) else {
-            continue;
+            return Ok(());
         };
         rule.validate()?;
-        if let Some((competition, _)) = try_schedule(ctx, id, &rule)? {
-            rule.applied = Some(competition);
-            rule.skip = None;
-            store_rule(ctx, id, &rule)?;
+        match try_schedule(ctx, id, &rule)? {
+            Outcome::Applied(competition, _) => {
+                rule.applied = Some(competition);
+                rule.skip = None;
+                store_rule(ctx, id, &rule)?;
+            }
+            // ★v0.2.10(12-07) 시작된 대회를 기록해 둔다 — 전에는 대회가 끝날 때까지 매 관리 틱(두 번)마다 대회 전 경기를
+            // 통째로 다시 읽어 국제대회 기간 날짜 진행이 크게 느려졌다(디시 제보: MSI 플레이인~본선).
+            Outcome::Started(competition) => {
+                rule.skip = Some(competition);
+                store_rule(ctx, id, &rule)?;
+            }
+            Outcome::Waiting => {}
         }
     }
     Ok(())

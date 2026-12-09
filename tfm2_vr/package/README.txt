@@ -1,4 +1,4 @@
-﻿TFM2 VR 0.1.1 - Teamfight Manager 2 in a PC VR headset (Steam Workshop version)
+﻿TFM2 VR 0.1.2 - Teamfight Manager 2 in a PC VR headset (Steam Workshop version)
 ================================================================================
 (한국어: README_ko.txt)
 
@@ -10,7 +10,7 @@ on a large curved screen in front of you.
 
 What you need
 -------------
-- Windows 10/11, 64-bit, Teamfight Manager 2 version 0.7.4
+- Windows 10/11, 64-bit, Teamfight Manager 2 version 0.8.0
 - A PC VR headset with an OpenXR runtime
   (tested: Quest 3 with Air Link. Link cable, Virtual Desktop and SteamVR
   headsets should work too but are not tested. Standalone Quest does not work.)
