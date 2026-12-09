@@ -7,30 +7,31 @@ Current game version: **0.8.0**. Every release is built for one game version (se
 
 ## Items
 
-| Folder | Name | Version | Workshop | What it does |
-|---|---|---|---|---|
-| [`tfm2_level_cap`](tfm2_level_cap) | Champion Level Cap 18 | 2.2.1 | [3846485458](https://steamcommunity.com/sharedfiles/filedetails/?id=3846485458) | Champions keep leveling past 12 in matches (cap configurable). |
-| [`tfm2_elemental_serpen`](tfm2_elemental_serpen) | Elemental & Elder Serpen | 0.6.2 | [3846485884](https://steamcommunity.com/sharedfiles/filedetails/?id=3846485884) | LoL-style elemental Serpens with stacking team buffs and the Elder Serpen. |
-| [`tfm2_inhibitor`](tfm2_inhibitor) | Inhibitors & Super Minions | 0.3.1 | [3846486519](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486519) | Inhibitors behind each lane's second tower; super minions while one is down. |
-| [`tfm2_champ_pos_lock`](tfm2_champ_pos_lock) | Champion Position Lock | 0.7.12 | [3846486017](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486017) | Choose which champions may play each position, for every team. |
-| [`tfm2_detail_tactics`](tfm2_detail_tactics) | Detail Tactics | 0.3.2 | [3846486412](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486412) | 63 AI decision thresholds per position or team-wide. |
-| [`tfm2_transfer_fix`](tfm2_transfer_fix) | Transfer & Salary Fix | 0.2.3 | - (zip only since 0.8.0) | Removes the AI's 2.59x asking price floor and caps runaway salaries. |
-| [`tfm2_champion_exclude`](tfm2_champion_exclude) | Champion Additions Control | 0.6.3 | [3846485634](https://steamcommunity.com/sharedfiles/filedetails/?id=3846485634) | Keep chosen (or all) unreleased champions out of season patches. |
-| [`tfm2_comptest_unlock`](tfm2_comptest_unlock) | Composition Test Unlocked | 0.6.1 | [3846485755](https://steamcommunity.com/sharedfiles/filedetails/?id=3846485755) | No daily limit or stamina cost, up to 10 tests at once. |
-| [`banpick_view_plus`](banpick_view_plus) | Ban/Pick View Plus | 0.6.7 | [3846486638](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486638) | Bigger ban/pick screen with tiers, stat radar and splash-card slots. |
-| [`daram2_view_plus`](daram2_view_plus) | View Plus (Integrated) | 1.0.1 | [3846486746](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486746) | Roster / Staff / Recruitment / Training / Facilities / Custom Tiers in one mod. |
-| [`tfm2_mod_order`](tfm2_mod_order) | Mod List Reorder | 0.2.2 | [3846486307](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486307) | Reorder the Mod Manager list with Ctrl + Up / Down. |
-| [`tfm2_summoner_spells`](tfm2_summoner_spells) | Summoner Spells | 0.3.2 | [3849511197](https://steamcommunity.com/sharedfiles/filedetails/?id=3849511197) | Flash, Ghost, Heal, Barrier, Ignite, Exhaust, Cleanse and Teleport in matches, picked per position and champion. |
-| [`tfm2_custom_playoffs`](tfm2_custom_playoffs) | Playoff & International Format Editor | 0.2.17 | [3849517702](https://steamcommunity.com/sharedfiles/filedetails/?id=3849517702) | Double elimination, Swiss, groups and play-ins for league playoffs and international events. |
-| [`tfm2_vr`](tfm2_vr) | TFM2 VR | 0.1.3 | [3846488476](https://steamcommunity.com/sharedfiles/filedetails/?id=3846488476) | Play in a PC VR headset (bridge mod + OpenXR viewer). |
-| [`tfm2_battle_lab`](tfm2_battle_lab) | TFM2 Battle Lab | 0.2.0 | [3846572460](https://steamcommunity.com/sharedfiles/filedetails/?id=3846572460) | Standalone program: replay, simulate and test matches outside the game. |
+| Folder | Name | Workshop | What it does |
+|---|---|---|---|
+| [`tfm2_level_cap`](tfm2_level_cap) | Champion Level Cap 18 | [3846485458](https://steamcommunity.com/sharedfiles/filedetails/?id=3846485458) | Champions keep leveling past 12 in matches (cap configurable). |
+| [`tfm2_elemental_serpen`](tfm2_elemental_serpen) | Elemental & Elder Serpen | [3846485884](https://steamcommunity.com/sharedfiles/filedetails/?id=3846485884) | LoL-style elemental Serpens with stacking team buffs and the Elder Serpen. |
+| [`tfm2_inhibitor`](tfm2_inhibitor) | Inhibitors & Super Minions | [3846486519](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486519) | Inhibitors behind each lane's second tower; super minions while one is down. |
+| [`tfm2_champ_pos_lock`](tfm2_champ_pos_lock) | Champion Position Lock | [3846486017](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486017) | Choose which champions may play each position, for every team. |
+| [`tfm2_detail_tactics`](tfm2_detail_tactics) | Detail Tactics | [3846486412](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486412) | 63 AI decision thresholds per position or team-wide. |
+| [`tfm2_transfer_fix`](tfm2_transfer_fix) | Transfer & Salary Fix | - (zip only since 0.8.0) | Removes the AI's 2.59x asking price floor and caps runaway salaries. |
+| [`tfm2_champion_exclude`](tfm2_champion_exclude) | Champion Additions Control | [3846485634](https://steamcommunity.com/sharedfiles/filedetails/?id=3846485634) | Keep chosen (or all) unreleased champions out of season patches. |
+| [`tfm2_comptest_unlock`](tfm2_comptest_unlock) | Composition Test Unlocked | [3846485755](https://steamcommunity.com/sharedfiles/filedetails/?id=3846485755) | No daily limit or stamina cost, up to 10 tests at once. |
+| [`banpick_view_plus`](banpick_view_plus) | Ban/Pick View Plus | [3846486638](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486638) | Bigger ban/pick screen with tiers, stat radar and splash-card slots. |
+| [`daram2_view_plus`](daram2_view_plus) | View Plus (Integrated) | [3846486746](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486746) | Roster / Staff / Recruitment / Training / Facilities / Custom Tiers in one mod. |
+| [`tfm2_mod_manager`](tfm2_mod_manager) | Mod Manager (Folders) | [3853602895](https://steamcommunity.com/sharedfiles/filedetails/?id=3853602895) | The Mods button opens a mod list with folders: turn a whole folder on or off, reorder, rename mods for display. |
+| [`tfm2_mod_order`](tfm2_mod_order) | Mod List Reorder | [3846486307](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486307) | Reorder the Mod Manager list with Ctrl + Up / Down. |
+| [`tfm2_summoner_spells`](tfm2_summoner_spells) | Summoner Spells | [3849511197](https://steamcommunity.com/sharedfiles/filedetails/?id=3849511197) | Flash, Ghost, Heal, Barrier, Ignite, Exhaust, Cleanse and Teleport in matches, picked per position and champion. |
+| [`tfm2_custom_playoffs`](tfm2_custom_playoffs) | Playoff & International Format Editor | [3849517702](https://steamcommunity.com/sharedfiles/filedetails/?id=3849517702) | Double elimination, Swiss, groups and play-ins for league playoffs and international events. |
+| [`tfm2_vr`](tfm2_vr) | TFM2 VR | [3846488476](https://steamcommunity.com/sharedfiles/filedetails/?id=3846488476) | Play in a PC VR headset (bridge mod + OpenXR viewer). |
+| [`tfm2_battle_lab`](tfm2_battle_lab) | TFM2 Battle Lab | [3846572460](https://steamcommunity.com/sharedfiles/filedetails/?id=3846572460) | Standalone program: replay, simulate and test matches outside the game. |
 
 Shared code: [`common`](common) (log folder helper) and [`ui_kit`](ui_kit) (UI helpers), pulled in with `#[path = ...]`.
 
 ## Also in the `game-0.8.0` release (source not in this repository)
 
-- Cannon Minions 0.1.2 (also on the Workshop: [3851174295](https://steamcommunity.com/sharedfiles/filedetails/?id=3851174295)).
-- Transfer & Salary Rework 0.5.3 (new; includes and replaces Transfer & Salary Fix - do not enable both). On the Workshop it took over the former Transfer & Salary Fix item: [3846486155](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486155).
+- Cannon Minions (also on the Workshop: [3851174295](https://steamcommunity.com/sharedfiles/filedetails/?id=3851174295)).
+- Transfer & Salary Rework (new; includes and replaces Transfer & Salary Fix - do not enable both). On the Workshop it took over the former Transfer & Salary Fix item: [3846486155](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486155).
 
 ## Install
 
