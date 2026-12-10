@@ -40,7 +40,7 @@ pub mod draft_scene;
 pub mod dd;
 
 pub const MOD_ID: &str = "tfm2_champ_pos_lock";
-pub const VERSION: &str = "0.7.12";
+pub const VERSION: &str = "0.7.13";
 
 #[link(name = "kernel32")]
 extern "system" { fn GetModuleFileNameW(module: usize, buf: *mut u16, size: u32) -> u32; fn GetModuleHandleExW(flags: u32, addr: *const u16, h: *mut usize) -> i32; }
@@ -210,6 +210,9 @@ fn save_tick(ctx: &mut StableClient<'_>) {
     if !SAVE_LOADED.load(Ordering::Relaxed) && config::roster_ready() {
         match ctx.save_get_string(SAVE_KEY) {
             Some(txt) => {
+                // ★시험 전용(cargo feature `ghost_probe` · 배포본엔 없음): 로스터 밖 이름이 든 세이브를 흉내 — 「확인」 뒤 보존 실측용(v0.7.13 6번).
+                #[cfg(feature = "ghost_probe")]
+                let txt = { let s = txt.replacen("top = ", "top = remilia, utsuho, ", 1).replacen("jungle = ", "jungle = squirrel, ", 1); config::slog("ghost_probe: 로드 본문에 로스터 밖 이름 remilia·utsuho(탑)·squirrel(정글) 주입"); s };
                 config::apply_state_text(&txt);
                 SAVE_LOADED.store(true, Ordering::Relaxed);
                 let miss = SAVE_MISS.swap(0, Ordering::Relaxed);
