@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "tfm2_summoner_spells"
-version = "0.3.3"
+version = "0.3.5"
 dependencies = [
  "mod-api-stable",
  "serde_json",
