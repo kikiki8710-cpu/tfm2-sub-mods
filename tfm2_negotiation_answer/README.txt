@@ -1,4 +1,4 @@
-협상 답지 (tfm2_negotiation_answer) v0.1.3 — 게임 0.8.0
+협상 답지 (tfm2_negotiation_answer) v0.1.4 — 게임 0.8.0
 =====================================================
 (English below)
 
@@ -57,7 +57,7 @@
 맞지 않는 부분은 건드리지 않습니다. 로그: 모드 폴더의 tfm2_negotiation_answer.txt
 
 
-Negotiation Answer (tfm2_negotiation_answer) v0.1.3 — game 0.8.0
+Negotiation Answer (tfm2_negotiation_answer) v0.1.4 — game 0.8.0
 =================================================================
 
 Shows exactly what a player or a selling club will accept in re-sign, recruitment and transfer

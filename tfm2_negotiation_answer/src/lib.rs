@@ -63,7 +63,7 @@ const ATH_ID: usize = 0x748;           // u64 선수 id
 const TEAM_ID: usize = 0x610;          // u64 팀 id
 const DB_MARKET: usize = 0x18b90;      // 시장 (db + )
 const ROW_DOCS_PTR: usize = 0x08; const ROW_DOCS_LEN: usize = 0x10; const ROW_TEAM: usize = 0x18; const ROW_SIZE: usize = 0x40;
-const DOC_FEE: usize = 0x18; const DOC_SIDE: usize = 0x25; const DOC_SIZE: usize = 0x28;
+const DOC_FEE: usize = 0x18; const DOC_DRAFT: usize = 0x24; const DOC_SIDE: usize = 0x25; const DOC_SIZE: usize = 0x28;
 // 생산자 out
 const O_FEE_TAG: usize = 0x00; const O_FEE_LO: usize = 0x08; const O_FEE_MID: usize = 0x10; const O_FEE_HI: usize = 0x18;
 const O_DEAL_TAG: usize = 0x30; const O_DEAL_LO: usize = 0x38; const O_DEAL_HI: usize = 0x40;
@@ -375,7 +375,7 @@ unsafe fn call_floor(ri: usize, db: usize, market: usize, sell: u64, ath_id: u64
     if ok & 0xff == 1 && f.is_finite() && f > 0.0 { Some(f) } else { None }
 }
 
-struct FeeCalc { f: f64, c: f64, n: u64, prev: Option<f64>, y: f64, mid0: f64 }
+struct FeeCalc { f: f64, c: f64, n: u64, prev: Option<f64>, y: f64, mid0: f64, docs: String }
 
 unsafe fn fee_compute(out: usize, db: usize, ri: usize, list: usize, len: usize, my: u64, ath_id: u64, ath: usize) -> Option<FeeCalc> {
     if rd_u64(out + O_FEE_TAG) & 0xff != 1 { return None; }          // 판매 의사 없음·창 밖
@@ -390,9 +390,11 @@ unsafe fn fee_compute(out: usize, db: usize, ri: usize, list: usize, len: usize,
     if !mid0.is_finite() || mid0 <= 0.0 { return None; }
     let f = call_floor(ri, db, db + DB_MARKET, sell, ath_id, my)?;
     let c = mid0.max(f);                                               // C = max(A', F) (02 §2-2 · 경쟁 반영 근사)
-    // 내 협상 행: n = 문서 수 + 1(지금 낼 제안), prev = 판매측(+0x25 == 0) 마지막 문서 fee
+    // 내 협상 행: n = 초안 아닌 문서 수 + 1(지금 낼 제안), prev = 판매측(+0x25 == 0) 마지막 초안 아닌 문서 fee
+    // 초안(+0x24 != 0)은 창에서 고른 「지금 낼 제안」 자체라 세지 않는다 — 세면 첫 제안이 2번째로 잡혀 수락선이 낮아진다(03 · 12-11)
     let mut n = 1u64;
     let mut prev = None;
+    let mut docs = String::new();
     let rp = rd_u64(ath + ATH_TREQ_PTR) as usize;
     let rl = rd_u64(ath + ATH_TREQ_LEN) as usize;
     if rl > 0 && rl < 256 && readable(rp, rl * ROW_SIZE) {
@@ -401,19 +403,24 @@ unsafe fn fee_compute(out: usize, db: usize, ri: usize, list: usize, len: usize,
             if rd_u64(row + ROW_TEAM) != my { continue; }
             let dp = rd_u64(row + ROW_DOCS_PTR) as usize;
             let dl = rd_u64(row + ROW_DOCS_LEN) as usize;
-            if dl < 256 { n = dl as u64 + 1; }
             if dl > 0 && dl < 256 && readable(dp, dl * DOC_SIZE) {
-                for j in (0..dl).rev() {
+                let mut real = 0u64;
+                for j in 0..dl {
                     let d = dp + j * DOC_SIZE;
-                    if rd_u8(d + DOC_SIDE) == 0 { let v = rd_f64(d + DOC_FEE); if v.is_finite() && v > 0.0 { prev = Some(v); } break; }
+                    let (dr, sd, fi, st) = (rd_u8(d + DOC_DRAFT), rd_u8(d + DOC_SIDE), rd_u8(d + DOC_SIDE + 1), rd_u8(d + DOC_SIDE + 2));
+                    docs.push_str(&format!(" [초안{} 측{} 최종{} 상태{} {:.3}억]", dr, sd, fi, st, rd_f64(d + DOC_FEE) / 1e8));
+                    if dr != 0 { continue; }
+                    real += 1;
+                    if sd == 0 { let v = rd_f64(d + DOC_FEE); prev = if v.is_finite() && v > 0.0 { Some(v) } else { None }; }
                 }
+                n = real + 1;
             }
             break;
         }
     }
     let y = accept_line(f, n, prev.unwrap_or(c));
     if !y.is_finite() { return None; }
-    Some(FeeCalc { f, c, n, prev, y, mid0 })
+    Some(FeeCalc { f, c, n, prev, y, mid0, docs })
 }
 
 /// 판매 비교기 수락선(RE 이적료 §2): n = 이번 제안까지 문서 수, start = 직전 판매측 역제안(없으면 C)
@@ -487,10 +494,11 @@ unsafe extern "win64" fn producer_detour(out: usize, db: usize, ri: usize, list:
                 wr_u64(out + O_DEAL_TAG, 1); wr_f64(out + O_DEAL_LO, f); wr_f64(out + O_DEAL_HI, f);
                 N_FEE.fetch_add(1, Ordering::Relaxed);
                 if S_FEE.fetch_add(1, Ordering::Relaxed) < c.log_samples {
-                    log(&format!("[이적료] 선수 {} 내팀 {} | 바닐라 중앙 {:.3}억 · C {:.3}억 · 바닥 F {:.3}억 · n {} · 직전 역제안 {} → 이번 수락선 {:.3}억 (표시 {:.2}억 / 바닥 {:.2}억) · 연봉 중앙 {:.3}억\n",
+                    log(&format!("[이적료] 선수 {} 내팀 {} | 바닐라 중앙 {:.3}억 · C {:.3}억 · 바닥 F {:.3}억 · n {} · 직전 역제안 {} → 이번 수락선 {:.3}억 (표시 {:.2}억 / 바닥 {:.2}억) · 연봉 중앙 {:.3}억 · 문서{}\n",
                         aid, my, k.mid0 / 1e8, k.c / 1e8, k.f / 1e8, k.n,
                         k.prev.map(|v| format!("{:.3}억", v / 1e8)).unwrap_or_else(|| "없음".into()),
-                        k.y / 1e8, y / 1e8, f / 1e8, rd_f64(out + O_SAL_MID) / 1e8));
+                        k.y / 1e8, y / 1e8, f / 1e8, rd_f64(out + O_SAL_MID) / 1e8,
+                        if k.docs.is_empty() { " 없음".to_string() } else { k.docs.clone() }));
                 }
             }
         }

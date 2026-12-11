@@ -150,12 +150,15 @@ pub fn per_bonus(k: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 두 테스트가 CUR·LGRP·NAMES 전역을 함께 바꾸므로 병렬로 돌면 서로 값을 덮는다(12-11 실측 실패) — 순서대로 돌린다
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
     fn set(cur: u8, grp: u8, units: [&str; 4], name: &str) {
         CUR.store(cur, Relaxed); LGRP.store(grp, Relaxed);
         *NAMES.lock().unwrap() = Some((1, units.iter().map(|s| s.to_string()).collect(), name.into()));
     }
     #[test]
     fn formats() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         set(0, 1, ["\u{b9cc}", "\u{c5b5}", "\u{c870}", "\u{acbd}"], "\u{c6d0}");
         assert_eq!(fmt(117_360_000.0, false), "1.18 \u{c5b5}\u{c6d0}");
         assert_eq!(fmt(117_360_000.0, true), "1.18\u{c5b5}");
@@ -195,6 +198,7 @@ mod tests {
 
     #[test]
     fn all_currencies_match_game_and_never_below() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let groups: [(u8, [&str; 4], &str); 4] = [
             (0, ["K", "M", "B", "T"], "Won"),
             (1, ["\u{b9cc}", "\u{c5b5}", "\u{c870}", "\u{acbd}"], "\u{c6d0}"),

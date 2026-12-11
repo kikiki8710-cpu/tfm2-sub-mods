@@ -1,6 +1,6 @@
 [package]
 name = "tfm2_negotiation_answer"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 
 # 협상 답지 — 연봉 수락선(정확한 값 + 연수×위상 표)·이적료 바닥가/이번 수락선 표시. stable ABI 껍데기, 게임 0.8.0 전용(패치마다 재핀).
