@@ -1,0 +1,21 @@
+[package]
+name = "tfm2_negotiation_answer"
+version = "0.1.3"
+edition = "2021"
+
+# 협상 답지 — 연봉 수락선(정확한 값 + 연수×위상 표)·이적료 바닥가/이번 수락선 표시. stable ABI 껍데기, 게임 0.8.0 전용(패치마다 재핀).
+# build: %USERPROFILE%\.cargo\bin\cargo.exe build --release
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+mod-api-stable = { path = "../mod-api-stable" }
+
+[workspace]
+
+[profile.release]
+# opt-level 2/3 = detour frame bloat -> STATUS_STACK_OVERFLOW (CLAUDE.md sec.2, 2026-07-18). keep 1.
+opt-level = 1
+overflow-checks = false
