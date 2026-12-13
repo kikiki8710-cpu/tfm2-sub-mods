@@ -681,12 +681,12 @@ fn finished(
             .and_then(Value::as_u64)
             .ok_or_else(|| crate::tr!("종료 경기 {}의 {name} 값을 읽을 수 없습니다.", "Cannot read {name} of finished match {}.", record.id))
     };
-    let bo = pair.best_of / 2 + 1;
+    // ★v0.2.19(12-13) 선승 수 = 그 경기에 실제로 저장된 need_win. 설정 판수(pair.best_of)와 비교하지 않는다 —
+    // 다른 모드(예: 플레이오프 판수를 정하는 모드)가 경기 판수를 바꾸면 3선승 점수가 「설정과 안 맞음」 오류가 되어
+    // 다음 스위스 라운드를 영영 못 채웠다(디스코드 제보 12-13 · 세이브 확인: 3판 2선승 설정 경기가 5판 3선승으로 치러짐).
+    let bo = u64::from(record.need_win);
     let scores = [field("team1_score")?, field("team2_score")?];
-    if scores[0].max(scores[1]) != u64::from(bo)
-        || scores[0] == scores[1]
-        || usize::from(record.need_win) != usize::from(bo)
-    {
+    if bo == 0 || scores[0].max(scores[1]) != bo || scores[0] == scores[1] {
         return Err(crate::tr!("경기 {}의 세트 점수가 설정과 일치하지 않습니다.", "The set score of match {} does not match its settings.", record.id));
     }
     let winner = field("winner")? as Id;
@@ -1403,6 +1403,51 @@ mod tests {
             assert_eq!(records.matches[&id]["team2"], expected[1].json());
             assert_eq!(records.matches[&id]["unrelated"], 25);
         }
+    }
+
+    /// ★v0.2.19 다른 모드가 스테이지 경기를 전부 5판 3선승으로 바꿔도(설정은 3판 2선승) 경기에 저장된 선승 수로 다음 라운드를 채운다
+    #[test]
+    fn swiss_advances_when_another_mod_changes_series_length() {
+        let (mut records, plan) = simulated(Preset::Swiss8.format());
+        let mut results = vec![];
+        for (i, ids) in plan.lead.iter().enumerate() {
+            let pairs = format::swiss_round(&plan.format, &results);
+            if i > 0 {
+                for (&id, pair) in ids.iter().zip(&pairs) {
+                    assert_eq!(records.matches[&id]["team1"], json!({"Normal": 100 + pair.teams[0]}));
+                    assert_eq!(records.matches[&id]["team2"], json!({"Normal": 100 + pair.teams[1]}));
+                }
+            }
+            for (&id, &pair) in ids.iter().zip(&pairs) {
+                let [a, b] = pair.teams;
+                let games = if id % 2 == 0 { [3u8, 1] } else { [2, 3] };
+                let m = records.matches.get_mut(&id).unwrap();
+                m["need_win"] = json!(3);
+                m["running_state"] = json!({"End": {
+                    "winner": 100 + if games[0] > games[1] { a } else { b },
+                    "loser": 100 + if games[0] > games[1] { b } else { a },
+                    "team1_score": games[0], "team2_score": games[1]
+                }});
+                results.push(ResultOfMatch { teams: pair.teams, games });
+            }
+            records.context(|ctx| refresh(ctx).unwrap());
+        }
+        let saved: Plan = serde_json::from_str(&records.saves[&key(0, false)]).unwrap();
+        assert!(saved.bracket_ready);
+        let ranks = format::swiss_qualifiers(8, 2, &results);
+        for (&id, m) in plan.knockout.iter().zip(&plan.format.bracket().matches) {
+            let expected = bracket_slots(m.slots, &plan.knockout, |seed| {
+                TeamSource::Normal(100 + usize::from(ranks[usize::from(seed) - 1]))
+            });
+            assert_eq!(records.matches[&id]["team1"], expected[0].json());
+            assert_eq!(records.matches[&id]["team2"], expected[1].json());
+        }
+        // 선승 수에 못 미친 점수는 여전히 오류(끝나지 않은 경기를 끝났다고 보지 않는다)
+        let (mut records, plan) = simulated(Preset::Swiss8.format());
+        let pairs = format::swiss_round(&plan.format, &[]);
+        finish_round(&mut records, &plan.lead[0], &pairs);
+        records.matches.get_mut(&plan.lead[0][0]).unwrap()["need_win"] = json!(3);
+        records.context(|ctx| assert!(refresh(ctx).is_err()));
     }
 
     /// ★v0.2.17 남는 경기 치우기: 게임이 받으면 PARK_DATE, 거부하면 원래 날짜(v0.2.16 동작)로 — 남는 게 아닌 경기는 안 건드린다
