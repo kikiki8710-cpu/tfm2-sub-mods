@@ -6,6 +6,7 @@
 //! 들고 가는 주문 = 모두 점멸 + 포지션별 하나(탑 점화 · 정글 유체화 · 미드 방어막 · 원딜 회복 · 서폿 탈진). LAB_SPELLS_SET 로 바꿀 수 있음.
 //! LAB_SPELLS_TEAM=0|1 이면 그 팀만 주문을 쓴다.
 use crate::sim::Sim;
+#[path = "pov_cast.rs"] mod pov_cast;
 use std::fmt::Write;
 
 /// sdk_073_stable `BuffV1` 와 같은 배치(#[repr(C)]).
@@ -40,6 +41,7 @@ fn parse(s: &str) -> Option<Sp> { Some(match s { "flash" => Sp::Flash, "heal" =>
 
 pub struct Eng {
     pub on: bool, team: Option<u64>, tps: usize,
+    manual: u16,
     slots: Vec<Vec<(Sp, usize)>>,      // 선수별 (주문, 쓸 수 있는 틱)
     dots: Vec<(u64, u64, usize, usize, usize)>, // 점화: (시전 개체, 대상 개체, 한 번 피해, 다음 틱, 남은 횟수)
     pub used: Vec<[u32; 8]>,
@@ -99,7 +101,7 @@ impl Eng {
             ld.unknown.iter().map(|k| format!("\"{}\"", esc(k))).collect::<Vec<_>>().join(","),
             ld.used.iter().map(|(k, v)| format!("\"{}\":\"{}\"", esc(k), esc(v))).collect::<Vec<_>>().join(","));
         crate::spcfg::set(ld.cfg);
-        Eng { cfgline, on, team, tps, slots: vec![vec![]; n], dots: vec![], used: vec![[0; 8]; n], tp: vec![None; n], home: vec![(0, 0); n], field: vec![(0, 0); n], recall_ticks: 0, lanes: vec![9; n], tp_stat: [0; 9], wards: vec![], ward_stat: [0; 3], fin_stat: [0; 4], gh_stat: [0; 3], ccseen: [(0, 0); 16], gcd: vec![0; n], hist: vec![[0; 64]; n], unmapped: 0, vis_skip: 0, lock: vec![0; n], cc_skip: 0, tower_skip: 0, esc_fight_skip: 0, projlog: false, proj_seen: Default::default(), threats: vec![], skdmg: Default::default(), cl_pend: vec![0; n], br_stat: [0; 4], ehist: vec![[0; 64]; n], br_last: vec![0; n], ptag: vec![-1; n], obj_stat: [0; 6], ath: vec![], objs: vec![], obj_ep: vec![], obj_ep_stat: [0; 6], dodge_n: 0, dodge_nospot: 0, notice: [0; 6], notice_late: Default::default(), commit: vec![(usize::MAX, 0); n], rchk: (0, 0, 0, vec![]), flash_skip: 0, flee_skip: 0, champs: vec![], grid: 0, dash: load_dash(), wall_fix: 0, wall_fail: 0, gmap: load_map(), fcheck: vec![], tpw: vec![], tw: vec![], phist: vec![[(0, 0); 64]; n], tw_at: 0, dbg: false, teams: vec![], nx: vec![], fin_dest: vec![None; n] }
+        Eng { cfgline, on, team, tps, manual: 0, slots: vec![vec![]; n], dots: vec![], used: vec![[0; 8]; n], tp: vec![None; n], home: vec![(0, 0); n], field: vec![(0, 0); n], recall_ticks: 0, lanes: vec![9; n], tp_stat: [0; 9], wards: vec![], ward_stat: [0; 3], fin_stat: [0; 4], gh_stat: [0; 3], ccseen: [(0, 0); 16], gcd: vec![0; n], hist: vec![[0; 64]; n], unmapped: 0, vis_skip: 0, lock: vec![0; n], cc_skip: 0, tower_skip: 0, esc_fight_skip: 0, projlog: false, proj_seen: Default::default(), threats: vec![], skdmg: Default::default(), cl_pend: vec![0; n], br_stat: [0; 4], ehist: vec![[0; 64]; n], br_last: vec![0; n], ptag: vec![-1; n], obj_stat: [0; 6], ath: vec![], objs: vec![], obj_ep: vec![], obj_ep_stat: [0; 6], dodge_n: 0, dodge_nospot: 0, notice: [0; 6], notice_late: Default::default(), commit: vec![(usize::MAX, 0); n], rchk: (0, 0, 0, vec![]), flash_skip: 0, flee_skip: 0, champs: vec![], grid: 0, dash: load_dash(), wall_fix: 0, wall_fail: 0, gmap: load_map(), fcheck: vec![], tpw: vec![], tw: vec![], phist: vec![[(0, 0); 64]; n], tw_at: 0, dbg: false, teams: vec![], nx: vec![], fin_dest: vec![None; n] }
     }
     /// 선수별 주문 배정(포지션 = player_lane: 0 탑 · 1 정글 · 2 미드 · 3 원딜 · 4 서폿)
     pub unsafe fn setup(&mut self, sm: &Sim, ps: &[u64], out: &mut String) {
@@ -131,7 +133,14 @@ impl Eng {
         let _ = writeln!(out, "{{\"t\":\"loadout\",\"i\":{i},\"by\":\"{why}\",\"sp\":\"{:?}\"}}", self.slots[i].iter().map(|x| x.0).collect::<Vec<_>>());
     }
     pub fn slot_view(&self, i: usize) -> Vec<(Sp, usize)> { self.slots.get(i).cloned().unwrap_or_default() }
-    fn ready(&self, i: usize, s: Sp, t: usize) -> bool { t >= self.gcd[i] && !self.locked(i, s) && self.slots[i].iter().any(|(x, r)| *x == s && t >= *r) }
+    pub(crate) fn pov_state(&self, player: usize) -> (&[(Sp, usize)], bool, usize, i64) {
+        let channel_end = self.tp[player].map_or(-1, |tp| tp.end as i64);
+        (&self.slots[player], self.manual & (1 << player) != 0, self.gcd[player], channel_end)
+    }
+    fn ready(&self, i: usize, s: Sp, t: usize) -> bool {
+        self.manual & (1 << i) == 0 && self.ready_for_input(i, s, t)
+    }
+    fn ready_for_input(&self, i: usize, s: Sp, t: usize) -> bool { t >= self.gcd[i] && !self.locked(i, s) && self.slots[i].iter().any(|(x, r)| *x == s && t >= *r) }
     /// 12-02(사용자 「CC 걸리면 못 쓰지?」): 롤 기준 — 기절·에어본·밀려남·도발·공포·매혹 = 모든 주문 잠금(정화는 기절·도발·공포·매혹 중에도 됨) · 이동기 봉인 = 점멸만 · 속박·침묵은 안 막음
     fn locked(&self, i: usize, s: Sp) -> bool { let l = self.lock.get(i).copied().unwrap_or(0); match s { Sp::Cleanse => l & 4 != 0, Sp::Flash => l & 3 != 0, _ => l & 1 != 0 } }
     fn spend(&mut self, i: usize, s: Sp, t: usize) { if s == Sp::Barrier { self.br_last[i] = t; } if s != Sp::Teleport && self.tp[i].take().is_some() { self.tp_stat[5] += 1; } let cd = tk(cd_s(s), self.tps); for x in self.slots[i].iter_mut() { if x.0 == s { x.1 = t + cd; } } self.used[i][s as usize] += 1; self.gcd[i] = t + tk(crate::spcfg::c().gcd_s, self.tps); }
@@ -204,7 +213,8 @@ pub static PROF_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 #[inline] pub fn tsc() -> u64 { if PROF_ON.load(std::sync::atomic::Ordering::Relaxed) { unsafe { core::arch::x86_64::_rdtsc() } } else { 0 } }
 #[inline] pub fn pf(k: usize, t0: u64) -> u64 { if t0 == 0 { return 0; } let t = tsc(); PROF[k].fetch_add(t.wrapping_sub(t0), std::sync::atomic::Ordering::Relaxed); t }
 
-pub unsafe fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut String) {
+pub unsafe fn tick(eng: &mut Eng, pov: &mut crate::pov::MatchState, sm: &Sim, ps: &[u64], t: usize, out: &mut String) {
+    pov.apply_controls(t, &mut eng.manual);
     if !eng.on { return; }
     let mut t0 = tsc();
     let tps = eng.tps;
@@ -243,7 +253,7 @@ pub unsafe fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut Stri
     let mut keep = vec![];
     for (src, tgt, amt, next, left) in std::mem::take(&mut eng.dots) {
         if t < next { keep.push((src, tgt, amt, next, left)); continue; }
-        if sm.alive(tgt) { sm.sp_dmg_fixed(src, tgt, amt); }
+        if sm.alive(tgt) { pov.ignite_pulse(sm, t, src, tgt, amt); }
         if left > 1 { keep.push((src, tgt, amt, t + tk(cf.ignite_interval_s, tps), left - 1)); }
     }
     eng.dots = keep;
@@ -286,6 +296,10 @@ pub unsafe fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut Stri
         if !st[i].alive || t < eng.gcd[i] || !eng.slots[i].iter().any(|(_, r)| t >= *r) { continue; }
         for (k, _) in sm.sp_cc(st[i].e) { eng.lock[i] |= match k { 0 | 6 => 1 | 4, 1 | 7 | 8 | 9 => 1, 5 => 2, _ => 0 }; }
     }
+    for cast in pov.take_casts(t) {
+        let result = pov_cast::apply(eng, sm, st, t, out, cast);
+        pov.finish(t, cast.player, result);
+    }
     // 12-02 점멸 회피: 맞기 react_s 전에 위험 구역 안이면 안전한 자리로 점멸(없으면 그냥 맞음)
     eng.threats.retain(|th| t <= th.until + 8); // 12-09: 맞은 뒤 피해 기억(6틱)까지 남김 — 회피·방어막은 h > t 만 보니 영향 없음
     // 12-09 숨은 시전 알아채기: 날아가는 것(속도>0)은 시전 지점에서 hidden_reveal 칸 날아간 틱(투사체 핸들은 시야 함수에 못 넣음 — 계산기 실측 12-09) · 시전자가 보이게 되면 그 틱
@@ -314,7 +328,7 @@ pub unsafe fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut Stri
     // 정화: 매 틱 — 오래 묶이는 CC(기절·속박·도발·공포·매혹·공격/기술 봉인)가 0.4초 이상 남고, 적 챔피언이 6칸 안에 있거나 HP 50% 미만
     for i in 0..n {
         // 12-09(유저 「지금 완전 바로 풀거든? 0.1초 걸리게」): 판단한 틱 + delay_s 에 CC 를 푼다(쿨은 판단 때 돈다 · 그 사이 죽으면 안 풂)
-        if eng.cl_pend[i] != 0 && t >= eng.cl_pend[i] + tk(cf.cleanse_delay_s, tps) { let t1 = eng.cl_pend[i]; eng.cl_pend[i] = 0; if st[i].alive { cleanse_now(sm, st, i, t, out, t1, eng.tps); } }
+        if eng.cl_pend[i] != 0 && t >= eng.cl_pend[i] + tk(cf.cleanse_delay_s, tps) { let t1 = eng.cl_pend[i]; eng.cl_pend[i] = 0; if st[i].alive { cleanse_now(sm, st, i, t, out, t1, eng.tps, "hard_cc"); } }
         if !st[i].alive { continue; }
         if !eng.dbg && !eng.ready(i, Sp::Cleanse, t) { continue; } // 12-02 가볍게
         let cc = sm.sp_cc(st[i].e);
@@ -324,7 +338,7 @@ pub unsafe fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut Stri
         let near = near(st, i, cf.cleanse_enemy_range);
         if hard && (near || st[i].hp * 100 < st[i].mx * cf.cleanse_hp_below) {
             let d = tk(cf.cleanse_delay_s, tps); eng.spend(i, Sp::Cleanse, t);
-            if d == 0 { cleanse_now(sm, st, i, t, out, t, tps); } else { eng.cl_pend[i] = t.max(1); } // 판단한 틱
+            if d == 0 { cleanse_now(sm, st, i, t, out, t, tps, "hard_cc"); } else { eng.cl_pend[i] = t.max(1); } // 판단한 틱
         }
     }
 
@@ -467,11 +481,11 @@ pub unsafe fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut Stri
 }
 
 /// 정화 실제 적용(12-09 지연 분리): CC 풀기 + 강인함 버프 · 기록 "decided" = 쓰기로 한 틱
-unsafe fn cleanse_now(sm: &Sim, st: &[P], i: usize, t: usize, out: &mut String, t_dec: usize, tps: usize) {
+unsafe fn cleanse_now(sm: &Sim, st: &[P], i: usize, t: usize, out: &mut String, t_dec: usize, tps: usize, why: &str) {
     let cf = crate::spcfg::c();
     sm.sp_clearcc(st[i].e);
     let mut b = BuffV1::timed("summoner_cleanse", tk(cf.cleanse_s, tps)); b.toughness = cf.cleanse_toughness.max(0) as usize; sm.sp_buff(st[i].e, &b);
-    logs(out, sm, st, t, i, Sp::Cleanse, i, "hard_cc");
+    logs(out, sm, st, t, i, Sp::Cleanse, i, why);
     if out.ends_with("}\n") { out.truncate(out.len() - 2); let _ = writeln!(out, ",\"decided\":{t_dec}}}"); }
 }
 /// 12-09(유저) 상대 시전 반응 방어막: 점멸 회피와 같은 알아챔 규칙(알아챈 틱 + notice_react_s 뒤부터) · react_s 안에 맞는 기술 ·
@@ -507,13 +521,7 @@ unsafe fn save(eng: &mut Eng, sm: &Sim, st: &[P], i: usize, gap: i64, t: usize, 
     if let Some(c) = healer { if gap <= mx * cf.heal_pct / 100 {
         // 회복: 쓴 사람과 대상(나 또는 가장 다친 근처 아군) 각자 최대 HP 15% + 이속 30% 1초
         let tgt = if c == i { (0..n).filter(|&j| j != c && st[j].team == st[c].team && st[j].alive && d2(&st[c], &st[j]) <= sq(un(cf.heal_ally_range))).min_by_key(|&j| st[j].hp * 1000 / st[j].mx) } else { Some(i) };
-        for x in std::iter::once(c).chain(tgt) {
-            sm.sp_heal(st[c].e, st[x].e, (st[x].mx * cf.heal_pct / 100).max(0) as usize);
-            let mut b = BuffV1::timed("summoner_heal_ms", tk(cf.heal_ms_s, tps)); b.move_speed_mult = cf.heal_ms_pct as i32; sm.sp_buff(st[x].e, &b);
-        }
-        eng.spend(c, Sp::Heal, t); logs(out, sm, st, t, c, Sp::Heal, i, why);
-        // 12-02: 실제로 회복받은 선수(쓴 사람 + 아군 한 명)를 "to" 로 — 내가 쓴 경우 같이 받은 아군이 기록에 없어 앱이 이펙트를 못 그렸다
-        if out.ends_with("}\n") { out.truncate(out.len() - 2); let _ = writeln!(out, ",\"to\":[{}]}}", std::iter::once(c).chain(tgt).map(|x| x.to_string()).collect::<Vec<_>>().join(",")); }
+        pov_cast::heal(eng, sm, st, c, tgt, i, t, out, why);
         return;
     } }
     if !mv { return; }
@@ -789,7 +797,7 @@ unsafe fn tp_step(eng: &mut Eng, sm: &Sim, st: &[P], i: usize, t: usize, out: &m
     if !st[i].alive { tp_cancel(eng, i, t, 3, "dead", out); return; }
     if tp.ally < st.len() && !tp.ward && !st[tp.ally].alive { tp_cancel(eng, i, t, 3, "ally_dead", out); return; }
     // 12-10 와드 목적지: 그 와드가 사라지면(수명 끝·한도 초과) 끊긴다(미니언 목적지와 같은 규칙)
-    if tp.ward && !eng.wards.iter().any(|w| w.team == st[i].team && w.x == tp.px && w.y == tp.py) { eng.ward_stat[1] += 1; tp_cancel(eng, i, t, 3, "ward_gone", out); return; }
+    if tp.ward && !eng.wards.iter().any(|w| w.team == st[i].team && w.x == tp.px && w.y == tp.py && (tp.why != "manual" || t < w.until)) { eng.ward_stat[1] += 1; tp_cancel(eng, i, t, 3, "ward_gone", out); return; }
     // 목적지 미니언이 죽으면 끊긴다(아군 챔피언과 같은 규칙)
     let mpos = if tp.mh != 0 { match (sm.ent_bool(104, tp.mh), sm.pos(tp.mh)) { (true, Some((x, y))) => Some((x as i64, y as i64)), _ => { tp_cancel(eng, i, t, 3, "minion_dead", out); return; } } } else { None };
     // 기절·에어본·밀려남·도발·공포·매혹(주문 잠금과 같은 종류)이면 끊긴다
@@ -813,7 +821,7 @@ unsafe fn tp_step(eng: &mut Eng, sm: &Sim, st: &[P], i: usize, t: usize, out: &m
     let foes = vis_foes(sm, st, i, lx, ly, scan) as i64; let allies = allies_at(st, i, lx, ly, scan) as i64 + 1;
     let land = P { x: lx, y: ly, ..st[i] };
     let in_tower = eng.tw.iter().any(|w| w.team != st[i].team && dist(&land, w) <= slot_reach(w, 0, &st[i]).unwrap_or(0) + un(cf.in_tower_margin));
-    if foes >= allies + cf.tp_land_enemy_plus || in_tower { let r = if in_tower { "land_tower" } else { "land_outnumbered" }; tp_cancel(eng, i, t, 4, r, out); return; }
+    if tp.why != "manual" && (foes >= allies + cf.tp_land_enemy_plus || in_tower) { let r = if in_tower { "land_tower" } else { "land_outnumbered" }; tp_cancel(eng, i, t, 4, r, out); return; }
     eng.tp[i] = None;
     let ok = sm.sp_pos(st[i].e, lx as u64, ly as u64);
     // 12-10(유저 「옮기자마자 궁을 썼는데 화면엔 아직 안 갔고 궁 시전 동작이 끝나니까 위치가 옮겨졌다」): 동작(평타·스킬) 중엔 화면이 옛 자리에 그린다(점멸·CC 때와 같음)

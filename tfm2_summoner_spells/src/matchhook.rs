@@ -23,10 +23,36 @@ fn write_lines(prefix: &str, body: &str) {
     }
 }
 
-struct Run { eng: engine::Eng, ps: Vec<u64>, origin: String, champs_set: bool, verified: bool, later: Vec<(usize, u64, usize, &'static str)>, side: Option<u64>, marks: Vec<TpMark> }
+pub(crate) struct Run {
+    pub(crate) eng: engine::Eng,
+    pub(crate) ps: Vec<u64>,
+    pub(crate) pov: crate::pov::MatchState,
+    last_tick: usize,
+    origin: String,
+    champs_set: bool,
+    verified: bool,
+    later: Vec<(usize, u64, usize, &'static str)>,
+    side: Option<u64>,
+    marks: Vec<TpMark>,
+}
 /// 12-09 텔레포트 채널 중 그림: 시전자(표시용 버프 ssp_teleport_vis) · 목적지 = 아군·미니언 개체(ssp_tp_mark_vis) 또는 좌표(ssp_tp_mark_at 을 1초마다 다시)
 struct TpMark { i: usize, me: u64, mark_e: u64, pt: Option<(u64, u64)>, until: usize, next: usize }
 thread_local! { static RUN: RefCell<Option<Run>> = const { RefCell::new(None) }; }
+
+pub(crate) fn with_pov_run(tick: u64, f: impl FnOnce(&mut Run, usize) -> isize) -> isize {
+    use crate::pov::UNAVAILABLE;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        RUN.try_with(|r| {
+            let Ok(mut state) = r.try_borrow_mut() else { return UNAVAILABLE };
+            let Some(run) = state.as_mut() else { return UNAVAILABLE };
+            let Ok(tick) = usize::try_from(tick) else { return UNAVAILABLE };
+            if tick != run.last_tick && tick != run.last_tick.saturating_add(1) {
+                return UNAVAILABLE;
+            }
+            f(run, tick)
+        }).unwrap_or(UNAVAILABLE)
+    })).unwrap_or(UNAVAILABLE)
+}
 
 fn origin_text(s: &Sim) -> String {
     s.origin().map(|o| format!("{}/{}/{}", o.kind, o.match_id as i64, o.set_index as i64)).unwrap_or_else(|| "?".into())
@@ -126,7 +152,7 @@ impl StableMatchHook for Match {
             // 12-10 와드 텔레포트: 와드 모드 내보내기 함수(없으면 와드 텔레포트 없음)
             out.push_str(&format!("{{\"t\":\"wardlink\",\"found\":{}}}\n", crate::wardlink::resolve()));
             write_lines(&format!("{origin} start"), &out);
-            RUN.with(|r| *r.borrow_mut() = Some(Run { eng, ps, origin, champs_set: false, verified: false, later: vec![], side, marks: vec![] }));
+            RUN.with(|r| *r.borrow_mut() = Some(Run { eng, ps, pov: Default::default(), last_tick: s.tick_no(), origin, champs_set: false, verified: false, later: vec![], side, marks: vec![] }));
         }));
     }
     fn on_match_tick(&self, sim: &mut StableSim<'_>, _seed: u64) {
@@ -169,7 +195,8 @@ impl StableMatchHook for Match {
                 // 12-10 와드 텔레포트: 와드 모드의 이 경기 와드 목록(못 읽으면 앞 목록 그대로)
                 if let Some(w) = crate::wardlink::points(t) { run.eng.wards = w; }
                 let mut out = String::new();
-                unsafe { engine::tick(&mut run.eng, &s, &run.ps, t, &mut out); }
+                unsafe { engine::tick(&mut run.eng, &mut run.pov, &s, &run.ps, t, &mut out); }
+                run.last_tick = t;
                 // 화면에 보이는 경기(출처 2 화면 재생 · 3 관전 · 4 다시보기)면 주문 상태를 화면 쪽(hud)에 넘긴다
                 if let Some(o) = s.origin() { if (2..=4).contains(&o.kind) {
                     let mut g = VIEW.lock().unwrap_or_else(|e| e.into_inner());
@@ -199,3 +226,7 @@ impl StableMatchHook for Match {
         }));
     }
 }
+
+#[cfg(test)]
+#[path = "pov_tests.rs"]
+mod pov_tests;
