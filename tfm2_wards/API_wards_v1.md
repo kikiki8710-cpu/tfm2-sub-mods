@@ -1,6 +1,7 @@
-# Wards mod (`tfm2_wards`) — interop API v1
+# Wards Public API v1
 
-For other native mods (e.g. the POV control mod) that want to work with wards.
+This API lets other native mods place wards, toggle automatic warding per player, and read ward charges and active ward positions.
+
 Available from `tfm2_wards` **v0.2.5** (game 0.8.0). All functions are plain `extern "C"` exports of `tfm2_wards.dll`.
 
 ## Finding the functions
@@ -19,9 +20,8 @@ Every function is optional — check each one for `None` and degrade gracefully.
    The wards engine is kept per simulation thread. A call from the render/UI thread returns `-1`.
 2. **`tick`** = `StableSim::tick()` of the sim you are in. If it is not the wards engine's last tick or the one after it (another match, or the match has not started), the call returns `-1` and does nothing.
 3. **`player`** = the index used by `StableSim::player_at(index)` (`0 .. player_count()`).
-   We assume this equals `StableAiInit::player_id`. Please confirm on your side.
 4. **Determinism.** Wards change vision, and vision changes AI decisions.
-   - If the same match is simulated more than once (on-screen sim, server pre-simulation, replay), make the **same calls at the same tick in every copy**. For example, record ward placements in your tape and replay them in follow copies and replays.
+   - If the same match is simulated more than once (on-screen sim, server pre-simulation, replay), make the **same calls at the same tick in every copy**. For example, record manual-mode changes and placement requests with their input ticks, then replay them in each simulation of the match.
    - Automatic wards need nothing from you: they are already deterministic.
 5. Return value `-1` always means "not available right now". Nothing was changed.
 
@@ -29,7 +29,6 @@ Every function is optional — check each one for `None` and degrade gracefully.
 
 ### `tfm2_wards_set_manual_v1(tick: u64, player: u64, on: u32) -> isize`
 Turn automatic wards off (`on != 0`) or back on (`on == 0`) for one player.
-- Use it for the champion the user controls, so wards are not planted on their behalf.
 - The setting lasts until the end of the match. Calling it every tick is fine.
 - Returns `0` ok · `-1` not available · `-2` player index out of range.
 
@@ -49,14 +48,14 @@ Ward state of one player, for HUD and range display. `out` =
 - Returns `8` written · `-1` not available · `-2` player index out of range.
 - Charges and range come from the user's `wards_config.jsonc`. Read them, do not hard-code them.
 
-### `tfm2_wards_points_v1(tick: u64, out: *mut [i64; 4], cap: usize) -> isize` (already existed)
+### `tfm2_wards_points_v1(tick: u64, out: *mut [i64; 4], cap: usize) -> isize`
 All wards standing now: `[team (0 blue / 1 red), x, y, expire_tick (-1 = never)]`, up to `cap` entries.
 - Returns the count, or `-1` if not available.
-- Use it for minimap icons, or to hide enemy wards from the controlled player's HUD.
+- Use the team field to filter which wards a HUD or minimap displays.
 
 ## Notes
 
-- **Vision views.** On-screen fog follows the game's own vision buttons (all / blue / red). Your existing view switching already works with ward fog.
-- **Changing your sim thread.** If your view sim moves to another thread mid-match, the wards engine stays on the thread where the match started. Calls from the new thread return `-1`.
-- **rundll32 item probe.** `tfm2_wards` v0.2.5 does nothing when loaded by `rundll32` (your `tft2_pov_read_items` probe). It returns an empty mod descriptor and makes no hooks or log changes.
+- **Vision views.** On-screen ward fog follows the active game vision view (all, blue, or red).
+- **Simulation thread changes.** The wards engine remains on the thread where the match started. Calls from a different thread return `-1`.
+- **DLL probes.** When loaded by `rundll32`, the mod returns an empty descriptor and skips match hooks and log setup.
 - **Versioning.** Arguments or meanings will never change under the same name. A change gets a new `_v2` export, and `_v1` stays.
