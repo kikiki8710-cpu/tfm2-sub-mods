@@ -1,6 +1,6 @@
-# Summoner Spells v0.3.6 integration for Control: POV
+# Summoner Spells Public API v1
 
-Game version: TFM2 0.8.0 on Windows. Resolve the following optional C ABI exports from the loaded tfm2_summoner_spells.dll using GetModuleHandleW and GetProcAddress.
+Available in Summoner Spells v0.3.6 for TFM2 0.8.0 on Windows. This API lets other mods read spell state and targeting rules, toggle automatic casting per player, submit cast requests, and read damage events by spell. Resolve the optional C ABI exports from the loaded tfm2_summoner_spells.dll using GetModuleHandleW and GetProcAddress.
 
 ```rust
 extern "C" {
@@ -17,9 +17,9 @@ extern "C" {
 
 Call from your StableMatchHook::on_match_tick on the match simulation thread. Pass StableSim::tick() and the StableSim::player_at(index) slot as player. Entity IDs below are the raw IDs returned by StableEntity::id(). All calls return -1 if the match state is temporarily unavailable, including from the UI/render thread. Resolve missing exports as unavailable.
 
-Input submitted on tick N runs on tick N+1, regardless of which mod's hook runs first. Manual-mode changes apply before casts. One cast per player per input tick is accepted. Same-tick casts by different players run in player-slot order, before auto-casts. Set manual mode for the controlled player to suppress auto-casts while you control them. Previously started effects and channels continue to run. Pass on=0 to restore automatic casting. The mode resets when a new match starts.
+Input submitted on tick N runs on tick N+1, regardless of which mod's hook runs first. Manual-mode changes apply before casts. One cast per player per input tick is accepted. Same-tick casts by different players run in player-slot order, before auto-casts. Enable manual mode for a player to suppress their automatic casts. Previously started effects and channels continue to run. Pass on=0 to restore automatic casting. The mode resets when a new match starts.
 
-Reads reflect the last completed Summoner Spells hook. To read a cast result submitted on tick N reliably with arbitrary hook ordering, poll on tick N+2. The latest result per player persists until another request resolves. Request ticks, pending inputs and damage IDs are scoped to one simulation. Reset your damage cursor at match start. Record changes to manual mode and casts in your input tape and re-submit them on the original input ticks in any other simulation of the same match or replay.
+Reads reflect the last completed Summoner Spells hook. To read a cast result submitted on tick N reliably with arbitrary hook ordering, poll on tick N+2. The latest result per player persists until another request resolves. Request ticks, pending inputs and damage IDs are scoped to one simulation. Reset your damage cursor at match start. To reproduce input in another simulation of the match or a replay, record manual-mode changes and cast requests and resubmit them on their original input ticks.
 
 ## HUD state and target selection
 
