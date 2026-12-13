@@ -6,7 +6,7 @@
 //! 화면 안개 = 시뮬 시야판과 별개(화면 쪽이 렌더마다 따로 계산) → fog 가 그 격자 함수에 걸어 화면 경기의 와드 칸을 밝힌다(v0.1.2).
 //! 모듈: sim(SDK 어댑터) · wards(와드 엔진) · matchhook(경기마다 엔진·그림) · fog(화면 안개) · spcfg(설정 파일 문법)
 #![allow(dead_code)]
-mod sim; mod wards; mod matchhook; mod spcfg; mod mem; mod fog;
+mod sim; mod wards; mod matchhook; mod spcfg; mod mem; mod fog; mod visor; mod finefog;
 #[path = "../../common/log_dir.rs"] mod log_dir;
 use mod_api_stable::{declare_stable_mod, LogLevel, StableHost, StableMod};
 use std::path::PathBuf;
@@ -39,7 +39,21 @@ fn own_dir() -> Option<PathBuf> {
         PathBuf::from(String::from_utf16_lossy(&buf[..n])).parent().map(|p| p.to_path_buf())
     }
 }
+/// 이 dll 을 올린 프로세스가 rundll32 인가 — 다른 모드(POV 조종 모드 tft2_pov 등)가 켜진 모드 dll 마다
+/// `rundll32 <자기 dll>,<함수>` 로 따로 띄워 `tfm2_mod_entry_stable` 을 불러 아이템 목록만 읽어 간다(12-13 IDA 확인).
+/// 그 프로세스엔 게임이 없으니 로그 정리·훅 설치를 하면 안 된다(게임 쪽 로그가 .prev 로 밀린다).
+fn host_is_rundll32() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" { fn GetModuleFileNameW(h: usize, buf: *mut u16, n: u32) -> u32; }
+    let mut buf = vec![0u16; 1024];
+    let n = unsafe { GetModuleFileNameW(0, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 { return false; }
+    let p = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+    p.file_name().map_or(false, |f| f.to_string_lossy().eq_ignore_ascii_case("rundll32.exe"))
+}
 fn init(host: &StableHost) -> StableMod {
+    // v0.2.5: 게임이 아닌 프로세스(rundll32)에선 아무것도 하지 않고 빈 모드만 돌려준다
+    if host_is_rundll32() { return StableMod::new(MOD_ID); }
     if let Some(dir) = own_dir() {
         let _ = MOD_DIR.set(dir.clone());
         let out = log_dir::log_dir_path(&dir);
@@ -49,8 +63,11 @@ fn init(host: &StableHost) -> StableMod {
         if p.exists() { let _ = std::fs::rename(&p, out.join("tfm2_wards.prev.log")); }
         let _ = LOG.set(p);
     }
-    log("시작: 와드 v0.1.6 (경기마다 와드 엔진 + 화면 안개)");
+    log("시작: 와드 v0.2.5 (다른 모드용 수동 와드 API · rundll32 에선 쉼 ·경기마다 와드 엔진 + 화면 안개 + 맵 동적 인식·개체 시야 OR + 선수가 서 본 자리에만 와드 + 협곡 세밀 안개 = 협곡 시야원으로 넣어 부시·벽 가림 · 반지름 = 롤 와드 900 ÷ 롤 맵 크기 비율 · 화면·AI 같은 반지름)");
     log(&fog::install());
+    log(&visor::read_grid());
+    log(&visor::install());
+    log(&finefog::install());
     host.log(LogLevel::Info, "wards: vision wards for both teams");
     let mut m = StableMod::new(MOD_ID);
     m.set_match_hook(matchhook::Match);

@@ -15,16 +15,25 @@ use std::fmt::Write;
 
 const VIS: usize = 0x10ba0;
 const CACHE: usize = 0xb280;
-pub const CELL: i64 = 32000;
-const WHY: [&str; 4] = ["bush", "gank", "obj", "split"];
+/// 칸 크기는 게임 코드에서 읽는다(v0.2.0 · crate::visor) — 바닐라 32000 · 협곡 64581.8
+/// 와드를 박은 이유 · 앞 4개 = 자동 규칙(설정 `use.<이름>` · modes) · 5번째 = 다른 모드가 부른 수동 설치(v0.2.5 · place_manual)
+const WHY: [&str; 5] = ["bush", "gank", "obj", "split", "manual"];
+const WHY_MANUAL: usize = 4;
 
-fn cell_of(x: i64, y: i64) -> usize { let cx = (x.max(0) / CELL).min(29) as usize; let cy = (y.max(0) / CELL).min(29) as usize; cy * 30 + cx }
+fn cell_of(x: i64, y: i64) -> usize { crate::visor::axis(y) * 30 + crate::visor::axis(x) }
 fn cxy(c: usize) -> (i64, i64) { ((c % 30) as i64, (c / 30) as i64) }
 fn cheb(a: usize, b: usize) -> i64 { let (ax, ay) = cxy(a); let (bx, by) = cxy(b); (ax - bx).abs().max((ay - by).abs()) }
-pub fn center(c: usize) -> (i64, i64) { let (x, y) = cxy(c); (x * CELL + CELL / 2, y * CELL + CELL / 2) }
+pub fn center(c: usize) -> (i64, i64) { let (x, y) = cxy(c); (crate::visor::mid(x), crate::visor::mid(y)) }
+
+/// v0.2.1 (12-12 유저 「와드를 벽에다 꽂고 있다 — 챔피언이 드나들 수 있는 곳에만」): 와드 자리 = 선수 챔피언이 실제로 서 봤던 점 중 칸 가운데에 가장 가까운 것.
+///   칸 가운데(v0.2.0 까지의 그림 자리)는 협곡처럼 칸이 큰 맵에서 바위·나무 위가 되기 쉽다. 서 본 점이 없는 칸엔 와드를 안 박는다.
+///   맵(칸 상수 + 벽 모양)별로 게임을 켜 둔 동안 모든 경기(배경 경기 포함)에서 모은다 → 경기가 쌓일수록 고를 칸이 는다.
+/// (x, y, 칸 가운데까지 거리²) · 거리² = i64::MAX 면 아직 없음
+static SPOTS: std::sync::Mutex<Vec<(u64, Vec<(i64, i64, i64)>)>> = std::sync::Mutex::new(Vec::new());
+const NOSPOT: (i64, i64, i64) = (0, 0, i64::MAX);
 
 /// fx_next = 그림을 다시 띄울 틱(matchhook 이 1초마다 — 설치 틱부터)
-pub struct Ward { pub team: usize, pub cell: usize, until: usize, why: usize, pub owner: usize, revealed: u64, pub fx_next: usize, hid: usize }
+pub struct Ward { pub team: usize, pub cell: usize, until: usize, why: usize, pub owner: usize, revealed: u64, pub fx_next: usize, hid: usize, pub pos: (i64, i64) }
 
 pub struct Eng {
     pub on: bool, pub show: bool, pub log_wards: bool, team: Option<u64>, tps: usize, ready: bool, pub bad: bool,
@@ -38,10 +47,17 @@ pub struct Eng {
     pub wards: Vec<Ward>, wgrid: [Vec<u16>; 2],
     /// 와드 이력(팀, 칸, 박은 틱, 사라진 틱 — 살아 있으면 usize::MAX) · 화면 안개가 화면 재생 틱으로 고른다
     pub hist: Vec<(usize, usize, usize, usize)>, pub hist_ver: u64,
+    /// hist 와 같은 순서의 와드 자리(v0.2.1 · 그림·화면 안개 그림 끄기가 같은 자리를 찾는다)
+    pub hist_pos: Vec<(i64, i64)>,
+    /// 칸별 와드 자리(SPOTS 사본 + 이 경기에서 배운 것) · map_key = 맵 구분 · spot_dirty = SPOTS 에 아직 안 넣은 게 있음
+    spot: Vec<(i64, i64, i64)>, map_key: u64, spot_dirty: bool,
     seen: [Vec<(usize, i64, i64)>; 2], seen2: [Vec<(i64, i64)>; 2], prev_vis: [Vec<bool>; 2], prev_pos: Vec<(i64, i64)>, vmax: [i64; 2],
     weight: [Vec<f64>; 2],
     objs: Vec<u64>,
-    placed: [[u64; 4]; 2], revealed: [[u64; 4]; 2], vis_ticks: [u64; 2],
+    placed: [[u64; 5]; 2], revealed: [[u64; 5]; 2], vis_ticks: [u64; 2],
+    /// v0.2.5 다른 모드(POV 조종 모드 등)용: manual[i] = 이 선수는 자동 와드를 안 박음 ·
+    /// world·last_st = 마지막 틱의 World 포인터와 선수 (살아 있음, x, y) — 틱 밖에서 부르는 수동 설치가 쓴다
+    manual: Vec<bool>, world: usize, last_st: Vec<(bool, i64, i64)>,
     bstat: [[u64; 4]; 2], // 부시: [① 적이 부시 옆에서 사라짐 · ② 안 보이는 적에게 맞음 · ①로 설치 · ②로 설치]
     bush_near: i64, bush_mem: usize, bush_range: i64, hurt_mode: u8,
     suspect: Vec<(usize, u16, usize, usize)>, // (팀, 부시 번호, 의심 끝 틱, 출처 0=사라짐 1=맞음)
@@ -53,7 +69,10 @@ pub struct Eng {
     s_near: i64, s_lone: i64, s_w_near: f64, s_w_lone: f64, s_w_far: f64, s_obj_r: i64, s_obj_w: f64,
     b_lost_r: i64, b_hurt_vis: i64, b_hurt_lost_r: i64, b_hurt_mem: usize, b_hurt_bush_r: i64, b_hurt_cd: usize,
     pub cfgline: String, pub write_fail: u64,
+    /// v0.2.0 개체 시야 OR 훅의 경기(World)별 칸 표 번호(crate::visor) — 자체 점검 통과 때 잡고 엔진이 사라질 때 놓는다
+    slot: Option<usize>,
 }
+impl Drop for Eng { fn drop(&mut self) { if let Some(i) = self.slot.take() { crate::visor::release(i); } self.flush_spots(); } }
 
 /// 설정 읽기(모드 폴더 wards_config.jsonc · JSON + 주석) — 게임을 켠 뒤 처음 한 번 읽고 그 값을 계속 쓴다
 struct Cr { map: std::collections::BTreeMap<String, crate::spcfg::Val>, used: std::collections::BTreeMap<String, String> }
@@ -90,9 +109,9 @@ impl Eng {
         let team_f = c.f("team", -1.0);
         let team = if team_f < 0.0 { None } else { Some(team_f.round() as u64) };
         let mut modes = [false; 4];
-        for (k, w) in WHY.iter().enumerate() { modes[k] = c.b(&format!("use.{w}"), true); }
+        for (k, w) in WHY.iter().take(4).enumerate() { modes[k] = c.b(&format!("use.{w}"), true); }
         let tk = |s: f64| (s * tps as f64).round().max(0.0) as usize;
-        let cells = |k: f64| (k * CELL as f64) as i64;
+        let cells = |k: f64| (k * crate::visor::cell_f()) as i64;
         let life = tk(c.f("ward.life_s", 60.0)); let recharge = tk(c.f("charge.recharge_s", 40.0));
         let max_charges = c.f("charge.max", 2.0).round().max(0.0) as u32;
         let max_own = c.f("ward.max_per_player", 2.0).round().max(1.0) as usize;
@@ -101,7 +120,10 @@ impl Eng {
         let base_bush = c.f("strategic.base_score_bush", 0.01); let base_other = c.f("strategic.base_score_other", 0.001);
         let spread_w = c.f("strategic.unseen_enemy_weight", 3.0);
         let lost_lead = tk(c.f("bush.lost.lead_s", 0.33)) as i64;
-        let wradius = c.f("ward.vision_radius_cells", 2.0);
+        let wradius_cfg = c.f("ward.vision_radius_cells", 2.0);
+        // v0.2.4 협곡(롤 맵을 옮긴 것)이면 실제 롤 비율(와드 900 ÷ 맵 14,870 × 30칸 ≈ 1.816칸) — 화면 안개와 AI 시야가 같은 반지름
+        let sr_lol = c.b("ward.sr_lol_ratio", true);
+        let wradius = if sr_lol && crate::finefog::sr_map() { crate::finefog::lol_ward_cells() } else { wradius_cfg };
         let range = cells(c.f("strategic.range_cells", 2.5)); let thresh = c.f("strategic.min_score", 0.25);
         let gap = tk(c.f("strategic.gap_s", 8.0));
         let s_start = tk(c.f("strategic.start_after_s", 20.0)); let s_min_hp = c.f("strategic.min_hp_pct", 40.0).round() as i64;
@@ -127,13 +149,14 @@ impl Eng {
             on, show, log_wards, team, tps, ready: false, bad: false, modes,
             life, recharge, max_charges, range, thresh, gap, max_own,
             min_gap, think, base_bush, base_other, spread_w, lost_lead, s_start, s_min_hp, s_no_enemy, s_keep_bush, s_mem, s_near, s_lone, s_w_near, s_w_lone, s_w_far, s_obj_r, s_obj_w,
-            b_lost_r, b_hurt_vis, b_hurt_lost_r, b_hurt_mem, b_hurt_bush_r, b_hurt_cd, cfgline, write_fail: 0,
+            b_lost_r, b_hurt_vis, b_hurt_lost_r, b_hurt_mem, b_hurt_bush_r, b_hurt_cd, cfgline, write_fail: 0, slot: None, hist_pos: vec![], spot: vec![], map_key: 0, spot_dirty: false,
             cache: vec![], wview: vec![], wradius, wall: vec![], bush: vec![], hist: vec![], hist_ver: 0, teams: vec![], home: vec![(0, 0); n],
             charges: vec![0; n], next_charge: vec![0; n], next_ok: vec![0; n], next_strat: vec![0; n],
             wards: vec![], wgrid: [vec![0; 900], vec![0; 900]],
             seen: [vec![(0, 0, 0); n], vec![(0, 0, 0); n]], seen2: [vec![(0, 0); n], vec![(0, 0); n]], prev_vis: [vec![false; n], vec![false; n]], prev_pos: vec![(0, 0); n], vmax: [0; 2],
             weight: [vec![0.0; 900], vec![0.0; 900]], objs: vec![],
-            placed: [[0; 4]; 2], revealed: [[0; 4]; 2], vis_ticks: [0; 2], bstat: [[0; 4]; 2],
+            placed: [[0; 5]; 2], revealed: [[0; 5]; 2], vis_ticks: [0; 2], bstat: [[0; 4]; 2],
+            manual: vec![false; n], world: 0, last_st: vec![(false, 0, 0); n],
             bush_near, bush_mem, bush_range, hurt_mode,
             suspect: vec![], prev_hp: vec![0; n], hurt_cd: vec![0; n],
         }
@@ -141,8 +164,60 @@ impl Eng {
     /// 그 칸이 부시인가(그림을 반투명으로)
     /// 와드 수명(틱)
     pub fn life(&self) -> usize { self.life }
+    /// 와드 시야 반지름(칸) — 협곡 세밀 안개에 칠할 때(finefog.rs)
+    pub fn wradius(&self) -> f64 { self.wradius }
     /// 12-10 와드 텔레포트(소환사 주문 모드에 내보냄 · matchhook::tfm2_wards_points_v1): 지금 서 있는 와드 (팀, 칸 가운데 x, y, 사라지는 틱)
-    pub fn points(&self) -> Vec<(usize, i64, i64, usize)> { self.wards.iter().map(|w| { let (x, y) = center(w.cell); (w.team, x, y, w.until) }).collect() }
+    pub fn points(&self) -> Vec<(usize, i64, i64, usize)> { self.wards.iter().map(|w| (w.team, w.pos.0, w.pos.1, w.until)).collect() }
+
+    // ── v0.2.5 다른 모드용(POV 조종 모드 등 · matchhook 의 tfm2_wards_*_v1 이 부름) ──
+    /// 준비가 끝나 와드를 다룰 수 있나(자체 점검 통과 · 끄지 않음)
+    pub fn usable(&self) -> bool { self.on && self.ready && !self.bad }
+    /// 선수 i 의 자동 와드 켬/끔(on = true 면 자동 규칙이 이 선수 몫으로 와드를 안 박는다) · 반환 0 / −2 선수 번호 밖
+    pub fn set_manual(&mut self, i: usize, on: bool) -> isize {
+        if i >= self.manual.len() { return -2; }
+        self.manual[i] = on; 0
+    }
+    /// 선수 i 의 와드 상태 = [남은 충전, 최대 충전, 다음 충전 틱(가득이면 −1), 설치 사거리(지도 단위), 수명(틱), 한 선수 최대 와드 수, 지금 서 있는 내 와드 수, 자동 끔(0/1)]
+    pub fn charge_info(&self, i: usize) -> Option<[i64; 8]> {
+        if i >= self.charges.len() { return None; }
+        let nc = if self.charges[i] >= self.max_charges || self.next_charge[i] == 0 { -1 } else { self.next_charge[i] as i64 };
+        let own = self.wards.iter().filter(|w| w.owner == i).count() as i64;
+        Some([self.charges[i] as i64, self.max_charges as i64, nc, self.range, self.life as i64, self.max_own as i64, own, self.manual[i] as i64])
+    }
+    /// 선수 i 가 지도 (x, y) 에 와드를 지금 박는다(자동 와드와 같은 충전·사거리·한도 규칙 · 자리 = 고른 점 그대로).
+    /// 반환 1 = 박음 · −2 선수 번호 밖/팀 없음 · −3 선수 죽음 · −4 충전 없음 · −5 사거리 밖 · −6 지도 밖/벽 칸
+    pub fn place_manual(&mut self, i: usize, x: i64, y: i64, t: usize, out: &mut String) -> isize {
+        if i >= self.last_st.len() || i >= self.teams.len() || self.teams[i] > 1 { return -2; }
+        let (alive, px, py) = self.last_st[i];
+        if !alive { return -3; }
+        if self.charges[i] == 0 { return -4; }
+        if (x - px).pow(2) + (y - py).pow(2) > self.range * self.range { return -5; }
+        let edge = (30.0 * crate::visor::cell_f()) as i64;
+        if x < 0 || y < 0 || x >= edge || y >= edge { return -6; }
+        let cell = cell_of(x, y);
+        if self.wall.get(cell).copied().unwrap_or(true) || self.world == 0 { return -6; }
+        let w = self.world;
+        self.place(w, i, cell, WHY_MANUAL, 0.0, t, Some((x, y)), out);
+        1
+    }
+    /// 그 칸의 와드 자리(선수가 서 봤던 점 · 없으면 None)
+    fn spot_of(&self, c: usize) -> Option<(i64, i64)> { self.spot.get(c).filter(|s| s.2 != i64::MAX).map(|s| (s.0, s.1)) }
+    pub fn spots_known(&self) -> usize { self.spot.iter().filter(|s| s.2 != i64::MAX).count() }
+    /// 선수가 지금 선 점을 그 칸 와드 자리 후보로
+    fn learn(&mut self, x: i64, y: i64) {
+        let c = cell_of(x, y);
+        if self.wall.get(c).copied().unwrap_or(true) || c >= self.spot.len() { return; }
+        let (cx, cy) = center(c); let d2 = (x - cx).pow(2) + (y - cy).pow(2);
+        if d2 < self.spot[c].2 { self.spot[c] = (x, y, d2); self.spot_dirty = true; }
+    }
+    /// 이 경기에서 배운 자리를 게임 전체 표(SPOTS)에 합친다
+    fn flush_spots(&mut self) {
+        if !self.spot_dirty || self.spot.len() != 900 { return; }
+        let mut g = SPOTS.lock().unwrap_or_else(|e| e.into_inner());
+        let k = match g.iter().position(|(m, _)| *m == self.map_key) { Some(k) => k, None => { g.push((self.map_key, vec![NOSPOT; 900])); g.len() - 1 } };
+        for (a, b) in g[k].1.iter_mut().zip(self.spot.iter()) { if b.2 < a.2 { *a = *b; } }
+        self.spot_dirty = false;
+    }
     pub fn in_bush(&self, cell: usize) -> bool { self.bush.get(cell).map_or(false, |&b| b != 0) }
     fn uses(&self, team: usize) -> bool { self.team.map_or(true, |t| t as usize == team) }
     fn vis_cell(&self, w: usize, side: usize, c: usize) -> i32 { mem::i32_at(w + VIS + side * 0xe10 + (c / 30) * 0x78 + (c % 30) * 4).unwrap_or(0) }
@@ -152,6 +227,7 @@ impl Eng {
             let a = w + VIS + side * 0xe10 + (v / 30) * 0x78 + (v % 30) * 4;
             match mem::i32_at(a) { Some(x) if mem::set_i32(a, x + d) => {} _ => self.write_fail += 1 }
             let g = &mut self.wgrid[side][v]; *g = if d > 0 { *g + 1 } else { g.saturating_sub(1) };
+            if let Some(i) = self.slot { crate::visor::set(i, side, v, *g > 0); }
         }
     }
 
@@ -186,6 +262,11 @@ impl Eng {
             while let Some(a) = st.pop() { for n in nb(a) { if isb[n] && bush[n] == 0 && sees(a, n, &self.cache) && sees(n, a, &self.cache) { bush[n] = id; st.push(n); } } }
         }
         self.bush = bush;
+        // v0.2.1 와드 자리 표: 맵 구분 = 칸 상수 + 벽 모양
+        let mut key = crate::visor::grid_key() ^ 0xcbf2_9ce4_8422_2325;
+        for (c, &b) in self.wall.iter().enumerate() { if b { key = (key ^ c as u64).wrapping_mul(0x100_0000_01b3); } }
+        self.map_key = key;
+        self.spot = { let g = SPOTS.lock().unwrap_or_else(|e| e.into_inner()); g.iter().find(|(m, _)| *m == key).map(|(_, v)| v.clone()).unwrap_or_else(|| vec![NOSPOT; 900]) };
         // 와드 시야 = 칸 시야 중 칸 가운데끼리 거리 ≤ 반지름(칸) · 반지름 < 0 이면 칸 시야 그대로(챔피언과 같음)
         let r2 = self.wradius * self.wradius;
         self.wview = (0..900).map(|c| { let (x, y) = cxy(c); self.cache[c].iter().copied().filter(|&v| { let (vx, vy) = cxy(v); self.wradius < 0.0 || (((vx - x) * (vx - x) + (vy - y) * (vy - y)) as f64) <= r2 }).collect() }).collect();
@@ -201,10 +282,12 @@ impl Eng {
         let nwall = self.wall.iter().filter(|&&b| b).count(); let nbush = self.bush.iter().filter(|&&b| b != 0).count();
         let avg = self.cache.iter().map(|v| v.len()).sum::<usize>() as f64 / (900 - nwall).max(1) as f64;
         let wavg = self.wview.iter().map(|v| v.len()).sum::<usize>() as f64 / (900 - nwall).max(1) as f64;
-        let _ = writeln!(out, "{{\"t\":\"wardsetup\",\"wall\":{nwall},\"bush_cells\":{nbush},\"bush_ids\":{id},\"avg_view\":{avg:.1},\"ward_view\":{wavg:.1},\"selfcheck\":[{ok},{tot}],\"modes\":{:?},\"team\":{}}}",
-            WHY.iter().enumerate().filter(|(k, _)| self.modes[*k]).map(|(_, w)| *w).collect::<Vec<_>>(), self.team.map_or(-1, |t| t as i64));
+        let _ = writeln!(out, "{{\"t\":\"wardsetup\",\"wall\":{nwall},\"bush_cells\":{nbush},\"bush_ids\":{id},\"avg_view\":{avg:.1},\"ward_view\":{wavg:.1},\"ward_radius\":{:.3},\"selfcheck\":[{ok},{tot}],\"modes\":{:?},\"team\":{}}}", self.wradius,
+            WHY.iter().take(4).enumerate().filter(|(k, _)| self.modes[*k]).map(|(_, w)| *w).collect::<Vec<_>>(), self.team.map_or(-1, |t| t as i64));
         if tot == 0 || ok != tot { let _ = writeln!(out, "{{\"t\":\"wardfail\",\"why\":\"자체 점검(시야판 오프셋) {ok}/{tot}\"}}"); return false; }
         for i in 0..ps.len() { self.charges[i] = self.max_charges; }
+        self.slot = crate::visor::claim(w);
+        let _ = writeln!(out, "{{\"t\":\"wardvis\",\"cell\":{:.1},\"spots\":{},\"or_hook\":{},\"slot\":{}}}", crate::visor::cell_f(), self.spots_known(), crate::visor::HOOKED.load(std::sync::atomic::Ordering::Relaxed), self.slot.map_or(-1, |i| i as i64));
         true
     }
 
@@ -216,7 +299,8 @@ impl Eng {
     /// 칸별로 보이는 칸 목록(화면 안개용 — 시뮬 시야판에 더하는 것과 같은 표)
     pub fn cache(&self) -> &Vec<Vec<usize>> { &self.wview }
 
-    fn place(&mut self, w: usize, i: usize, cell: usize, why: usize, val: f64, t: usize, out: &mut String) {
+    /// at = 와드 자리(None 이면 그 칸의 서 본 점 · 없으면 칸 가운데 · 수동 설치는 고른 점 그대로)
+    fn place(&mut self, w: usize, i: usize, cell: usize, why: usize, val: f64, t: usize, at: Option<(i64, i64)>, out: &mut String) {
         let team = self.teams[i];
         // 내 와드가 한도면 가장 오래된 것을 지운다
         while self.wards.iter().filter(|wd| wd.owner == i).count() >= self.max_own {
@@ -227,8 +311,9 @@ impl Eng {
         self.bump(w, team, cell, 1);
         self.charges[i] -= 1; if self.next_charge[i] <= t { self.next_charge[i] = t + self.recharge; }
         self.next_ok[i] = t + self.min_gap;
-        self.hist.push((team, cell, t, usize::MAX)); self.hist_ver += 1;
-        self.wards.push(Ward { team, cell, until: t + self.life, why, owner: i, revealed: 0, fx_next: t, hid: self.hist.len() - 1 });
+        let pos = at.or_else(|| self.spot_of(cell)).unwrap_or_else(|| center(cell));
+        self.hist.push((team, cell, t, usize::MAX)); self.hist_pos.push(pos); self.hist_ver += 1;
+        self.wards.push(Ward { team, cell, until: t + self.life, why, owner: i, revealed: 0, fx_next: t, hid: self.hist.len() - 1, pos });
         self.placed[team][why] += 1;
         if self.log_wards { let (x, y) = cxy(cell); let _ = writeln!(out, "{{\"t\":\"ward\",\"tick\":{t},\"i\":{i},\"team\":{team},\"cell\":[{x},{y}],\"why\":\"{}\",\"val\":{val:.3},\"bush\":{}}}", WHY[why], self.bush[cell]); }
     }
@@ -247,7 +332,7 @@ impl Eng {
                 let (lt, lx, ly) = self.seen[team][j];
                 let dt = t.saturating_sub(lt);
                 if dt > self.s_mem { continue; }
-                let steps = ((v * dt as i64) / CELL + 1).min(30) as usize;
+                let steps = ((v * dt as i64) / crate::visor::cell_size().max(1) + 1).min(30) as usize;
                 let s0 = cell_of(lx, ly);
                 let mut dist = vec![usize::MAX; 900]; dist[s0] = 0; let mut q = std::collections::VecDeque::from([s0]); let mut reach = vec![];
                 while let Some(a) = q.pop_front() {
@@ -278,7 +363,7 @@ impl Eng {
 
     fn best_cell_in_bush(&self, from: (i64, i64), bid: u16) -> Option<usize> {
         let r = self.bush_range;
-        (0..900).filter(|&c| self.bush[c] == bid).filter(|&c| { let (x, y) = center(c); (x - from.0).pow(2) + (y - from.1).pow(2) <= r * r }).min_by_key(|&c| { let (x, y) = center(c); (x - from.0).pow(2) + (y - from.1).pow(2) })
+        (0..900).filter(|&c| self.bush[c] == bid).filter_map(|c| self.spot_of(c).map(|p| (c, (p.0 - from.0).pow(2) + (p.1 - from.1).pow(2)))).filter(|&(_, d)| d <= r * r).min_by_key(|&(_, d)| d).map(|(c, _)| c)
     }
 }
 
@@ -293,6 +378,9 @@ pub fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut String) {
     if w == 0 { return; }
     let st: Vec<(bool, i64, i64, i64)> = ps.iter().map(|h| { let e = sm.ent(*h); if e == 0 || !sm.alive(e) { return (false, 0, 0, 0); } let (x, y) = sm.pos(e).unwrap_or((0, 0)); let (hp, mx) = sm.hp(e).unwrap_or((0, 1)); (hp > 0, x as i64, y as i64, hp as i64 * 100 / (mx as i64).max(1)) }).collect();
     let ents: Vec<u64> = ps.iter().map(|h| sm.ent(*h)).collect();
+    eng.world = w; eng.last_st = st.iter().map(|s| (s.0, s.1, s.2)).collect();
+    for i in 0..n { if st[i].0 { eng.learn(st[i].1, st[i].2); } }
+    if t % 600 == 0 { eng.flush_spots(); }
     for i in 0..n { if st[i].0 { let d = (((st[i].1 - eng.prev_pos[i].0).pow(2) + (st[i].2 - eng.prev_pos[i].1).pow(2)) as f64).sqrt() as i64; if t > 0 && d < 3000 && eng.teams[i] < 2 { let v = &mut eng.vmax[eng.teams[i]]; *v = (*v).max(d); } eng.prev_pos[i] = (st[i].1, st[i].2); } }
     // 1) 팀별 앎 갱신 + 와드 덕분에 본 적(통계)
     let mut lost: Vec<(usize, usize)> = vec![];
@@ -355,10 +443,10 @@ pub fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut String) {
             let (team, bid, _, src) = eng.suspect[k];
             if (0..900).any(|c| eng.bush[c] == bid && eng.wgrid[team][c] > 0) { eng.suspect.remove(k); continue; }
             let near = |i: usize| (0..900).filter(|&c| eng.bush[c] == bid).map(|c| cheb(c, cell_of(st[i].1, st[i].2))).min().unwrap_or(99);
-            let cand = (0..n).filter(|&i| eng.teams[i] == team && st[i].0 && eng.charges[i] > 0 && t >= eng.next_ok[i] && near(i) <= eng.bush_near)
+            let cand = (0..n).filter(|&i| eng.teams[i] == team && !eng.manual[i] && st[i].0 && eng.charges[i] > 0 && t >= eng.next_ok[i] && near(i) <= eng.bush_near)
                 .filter_map(|i| eng.best_cell_in_bush((st[i].1, st[i].2), bid).map(|c| (near(i), i, c))).min();
             if let Some((_, i, c)) = cand {
-                eng.place(w, i, c, 0, 1.0 + src as f64, t, out);
+                eng.place(w, i, c, 0, 1.0 + src as f64, t, None, out);
                 eng.bstat[team][2 + src] += 1;
                 eng.suspect.remove(k);
             } else { k += 1; }
@@ -370,7 +458,7 @@ pub fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut String) {
     if t % eng.think == 0 { for team in 0..2 { if eng.uses(team) { eng.weights(sm, &st, team, t); } } }
     for i in 0..n {
         let team = eng.teams[i];
-        if team > 1 || !eng.uses(team) || (t + i * 3) % eng.think != 0 || !st[i].0 { continue; }
+        if team > 1 || !eng.uses(team) || eng.manual[i] || (t + i * 3) % eng.think != 0 || !st[i].0 { continue; }
         if eng.charges[i] == 0 || t < eng.next_ok[i] || t < eng.next_strat[i] || st[i].3 < eng.s_min_hp { continue; }
         let me = cell_of(st[i].1, st[i].2);
         if (0..n).any(|j| eng.teams[j] != team && st[j].0 && sm.vis(team as u64, ents[j]) && cheb(me, cell_of(st[j].1, st[j].2)) <= eng.s_no_enemy) { continue; }
@@ -378,7 +466,7 @@ pub fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut String) {
         let mut best: Option<(f64, usize)> = None;
         for c in 0..900 {
             if eng.wall[c] { continue; }
-            let (x, y) = center(c); if (x - st[i].1).pow(2) + (y - st[i].2).pow(2) > eng.range * eng.range { continue; }
+            let Some((x, y)) = eng.spot_of(c) else { continue }; if (x - st[i].1).pow(2) + (y - st[i].2).pow(2) > eng.range * eng.range { continue; }
             if eng.wards.iter().any(|wd| wd.team == team && cheb(wd.cell, c) <= 2) { continue; }
             let mut val = 0.0; for &v in &eng.wview[c] { if eng.vis_cell(w, team, v) == 0 { val += eng.weight[team][v]; } }
             if best.map_or(true, |b| val > b.0) { best = Some((val, c)); }
@@ -387,12 +475,12 @@ pub fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut String) {
         if val < eng.thresh { continue; }
         let lone = !(0..n).any(|j| j != i && eng.teams[j] == team && st[j].0 && cheb(me, cell_of(st[j].1, st[j].2)) <= eng.s_lone);
         let why = if eng.modes[2] && eng.objs.iter().any(|&h| sm.alive(h) && sm.pos(h).map_or(false, |(x, y)| cheb(c, cell_of(x as i64, y as i64)) <= 5)) { 2 } else if eng.modes[3] && lone { 3 } else { 1 };
-        eng.place(w, i, c, why, val, t, out);
+        eng.place(w, i, c, why, val, t, None, out);
         eng.next_strat[i] = t + eng.gap;
     }
 }
 
 pub fn summary(eng: &Eng, out: &mut String) {
     if !eng.on { return; }
-    let _ = writeln!(out, "{{\"t\":\"wardsum\",\"ok\":{},\"placed\":{:?},\"revealed\":{:?},\"ward_only_vis_ticks\":{:?},\"bush_events\":{:?},\"write_fail\":{}}}", eng.ready && !eng.bad, eng.placed, eng.revealed, eng.vis_ticks, eng.bstat, eng.write_fail);
+    let _ = writeln!(out, "{{\"t\":\"wardsum\",\"ok\":{},\"placed\":{:?},\"revealed\":{:?},\"ward_only_vis_ticks\":{:?},\"bush_events\":{:?},\"spots\":{},\"write_fail\":{}}}", eng.ready && !eng.bad, eng.placed, eng.revealed, eng.vis_ticks, eng.bstat, eng.spots_known(), eng.write_fail);
 }

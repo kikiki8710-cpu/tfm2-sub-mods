@@ -8,7 +8,7 @@ version = "0.1.0"
 
 [[package]]
 name = "tfm2_wards"
-version = "0.1.7"
+version = "0.2.5"
 dependencies = [
  "mod-api-stable",
 ]

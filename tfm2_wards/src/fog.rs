@@ -16,13 +16,16 @@ const GV_PLAYED: usize = 0x2E8;
 
 /// 화면에 보이는 경기(시뮬 출처 2 화면 재생 · 3 관전 · 4 다시보기)의 와드 이력
 /// life = 와드 수명(틱) · killed = 화면 그림을 이미 끈 이력 번호(수명 전에 사라진 와드)
-pub struct ViewWards { pub key: String, pub cache: Vec<Vec<usize>>, pub hist: Vec<(usize, usize, usize, usize)>, pub life: usize, pub killed: Vec<bool> }
+pub struct ViewWards { pub key: String, pub cache: Vec<Vec<usize>>, pub hist: Vec<(usize, usize, usize, usize)>, pub hist_pos: Vec<(i64, i64)>, pub radius: f64, pub life: usize, pub killed: Vec<bool> }
 pub static VIEW: Mutex<Option<ViewWards>> = Mutex::new(None);
 static ORIG: AtomicUsize = AtomicUsize::new(0);
 pub static CALLS: AtomicUsize = AtomicUsize::new(0);
 pub static LIT: AtomicUsize = AtomicUsize::new(0);
 /// 12-10 진단(유저 「레드만/블루만 보기를 눌러도 와드 시야가 같다」): 마지막으로 본 camera 값(바뀔 때마다 한 줄 기록) · 999 = 아직 없음
 static LAST_CAM: AtomicUsize = AtomicUsize::new(999);
+/// v0.2.2 이 프레임의 시점·화면 재생 틱(finefog.rs 가 협곡 세밀 안개에 칠할 때 쓴다) · usize::MAX = 아직 없음
+pub static CAM_NOW: AtomicUsize = AtomicUsize::new(999);
+pub static PLAYED_NOW: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -70,7 +73,7 @@ fn kill_early(view: usize) {
     let u64_at = |e: &[u8], o: usize| u64::from_le_bytes(e[o..o + 8].try_into().unwrap_or([0; 8]));
     for i in due {
         let (team, cell, _, _) = v.hist[i];
-        let (x, y) = crate::matchhook::fx_pos(team, cell);
+        let (x, y) = crate::matchhook::fx_pos(team, v.hist_pos.get(i).copied().unwrap_or_else(|| crate::wards::center(cell)));
         let (fx, fy) = (x as f32 * 0.001, y as f32 * 0.001);
         // 같은 자리 와드 인스턴스 중 가장 오래된 것(time 이 가장 큰 것) 하나
         let mut best: Option<(usize, f32)> = None;
@@ -96,8 +99,10 @@ fn kill_early(view: usize) {
 
 fn add_wards(out: usize, view: usize, camera: u8) {
     CALLS.fetch_add(1, Relaxed);
+    CAM_NOW.store(camera as usize, Relaxed);
     if camera > 2 { return; }
     let Some(played) = crate::mem::word(view + GV_PLAYED) else { return };
+    PLAYED_NOW.store(played, Relaxed);
     let Ok(g) = VIEW.try_lock() else { return }; // 시뮬 쪽이 쓰는 중이면 이 프레임은 넘김(렌더를 막지 않게)
     let Some(v) = g.as_ref() else { return };
     let live: Vec<&(usize, usize, usize, usize)> = v.hist.iter()
