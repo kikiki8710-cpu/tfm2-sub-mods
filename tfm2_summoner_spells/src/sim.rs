@@ -19,6 +19,16 @@ impl Sim {
             if w < 0x10000 || v < 0x10000 { None } else { Some((w, v)) }
         }
     }
+    /// World identity is independent of the worker thread and of the logical match ID.
+    /// The host state address is used when the SDK context has no native World.
+    pub fn key(&self) -> usize {
+        if let Some((world, _)) = self.world() { return world; }
+        unsafe {
+            let raw = *(self.p as *const *mut SimCtxV1);
+            if raw.is_null() { 0 } else { (*raw).state as usize }
+        }
+    }
+
     pub fn tick_no(&self) -> usize { self.s().tick() }
     pub fn n_players(&self) -> usize { self.s().player_count() }
     pub fn origin(&self) -> Option<mod_api_stable::SimOriginV1> { self.s().sim_origin() }

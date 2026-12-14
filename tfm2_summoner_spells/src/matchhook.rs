@@ -1,9 +1,10 @@
 //! 경기 훅: 경기마다 엔진(engine.rs = 계산기 엔진 사본)을 만들고 매 틱 돌린다. 쓴 주문은 기록 파일에 남긴다(캡처 장면 찾기용).
-//! 게임은 경기 계산을 여러 스레드에서 돌릴 수 있어 엔진도 스레드별(thread_local)로 둔다 — 한 스레드가 경기를 하나씩 순서대로 돈다고 본다(⬜게임에서 확인).
+//! 엔진과 공개 API 상태는 개별 World에 귀속된다. 같은 스레드에서 여러 World를 번갈아 계산할 수 있다.
 //! 기록 한 줄 = "<출처 종류>/<match_id>/<set> t=<틱> <분:초> <엔진 JSON>" · 출처 종류 1 = 서버 미리 계산 · 2 = 화면 재생 · 3 관전 · 4 다시보기.
 use crate::{engine, hooks, sim::Sim};
 use mod_api_stable::{StableMatchHook, StableSim};
-use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::io::Write;
 use std::sync::OnceLock;
 
@@ -32,25 +33,44 @@ pub(crate) struct Run {
     champs_set: bool,
     verified: bool,
     later: Vec<(usize, u64, usize, &'static str)>,
-    side: Option<u64>,
     marks: Vec<TpMark>,
 }
 /// 12-09 텔레포트 채널 중 그림: 시전자(표시용 버프 ssp_teleport_vis) · 목적지 = 아군·미니언 개체(ssp_tp_mark_vis) 또는 좌표(ssp_tp_mark_at 을 1초마다 다시)
 struct TpMark { i: usize, me: u64, mark_e: u64, pt: Option<(u64, u64)>, until: usize, next: usize }
-thread_local! { static RUN: RefCell<Option<Run>> = const { RefCell::new(None) }; }
+const MAX_RUNS: usize = 128;
+#[derive(Default)]
+struct Runs {
+    worlds: HashMap<usize, Arc<Mutex<Run>>>,
+    order: VecDeque<usize>,
+}
+static RUNS: OnceLock<Mutex<Runs>> = OnceLock::new();
+
+fn get_run(key: usize) -> Option<Arc<Mutex<Run>>> {
+    RUNS.get()?.lock().unwrap_or_else(|e| e.into_inner()).worlds.get(&key).cloned()
+}
+
+fn start_run(key: usize, run: Run) {
+    let mut runs = RUNS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    runs.order.retain(|&k| k != key);
+    runs.order.push_back(key);
+    runs.worlds.insert(key, Arc::new(Mutex::new(run)));
+    while runs.order.len() > MAX_RUNS {
+        let old = runs.order.pop_front().unwrap();
+        runs.worlds.remove(&old);
+        hooks::forget_world(old);
+    }
+}
 
 pub(crate) fn with_pov_run(tick: u64, f: impl FnOnce(&mut Run, usize) -> isize) -> isize {
     use crate::pov::UNAVAILABLE;
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        RUN.try_with(|r| {
-            let Ok(mut state) = r.try_borrow_mut() else { return UNAVAILABLE };
-            let Some(run) = state.as_mut() else { return UNAVAILABLE };
-            let Ok(tick) = usize::try_from(tick) else { return UNAVAILABLE };
-            if tick != run.last_tick && tick != run.last_tick.saturating_add(1) {
-                return UNAVAILABLE;
-            }
-            f(run, tick)
-        }).unwrap_or(UNAVAILABLE)
+        let Some(run) = get_run(hooks::current_world()) else { return UNAVAILABLE; };
+        let Ok(mut run) = run.try_lock() else { return UNAVAILABLE; };
+        let Ok(tick) = usize::try_from(tick) else { return UNAVAILABLE; };
+        if tick != run.last_tick && tick != run.last_tick.saturating_add(1) {
+            return UNAVAILABLE;
+        }
+        f(&mut run, tick)
     })).unwrap_or(UNAVAILABLE)
 }
 
@@ -139,30 +159,32 @@ impl StableMatchHook for Match {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let s = Sim::new(sim);
             let n = s.n_players().min(16);
-            hooks::clear();
+            let key = s.key();
+            if key == 0 { return; }
+            hooks::with_world(key, hooks::clear);
             let ps: Vec<u64> = (0..n as u64).collect();
             let mut eng = engine::Eng::new(n, TPS);
             let mut out = String::new();
             unsafe { eng.setup(&s, &ps, &mut out); }
             let origin = origin_text(&s);
-            // 12-02 2차: 우리 팀 쪽(실경기 = 스왑 때 기억한 경기 · 다시보기 = 세트 기록) — 모르면 모두 포지션 기본값
-            let side = s.origin().and_then(|o| crate::picks::our_side(o.kind, o.match_id, o.replay_id));
-            out.push_str(&format!("{{\"t\":\"our_side\",\"side\":{}}}
-", side.map_or("null".to_string(), |x| x.to_string())));
             // 12-10 와드 텔레포트: 와드 모드 내보내기 함수(없으면 와드 텔레포트 없음)
             out.push_str(&format!("{{\"t\":\"wardlink\",\"found\":{}}}\n", crate::wardlink::resolve()));
             write_lines(&format!("{origin} start"), &out);
-            RUN.with(|r| *r.borrow_mut() = Some(Run { eng, ps, pov: Default::default(), last_tick: s.tick_no(), origin, champs_set: false, verified: false, later: vec![], side, marks: vec![] }));
+            start_run(key, Run { eng, ps, pov: Default::default(), last_tick: s.tick_no(), origin, champs_set: false, verified: false, later: vec![], marks: vec![] });
         }));
     }
     fn on_match_tick(&self, sim: &mut StableSim<'_>, _seed: u64) {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let s = Sim::new(sim);
             let t = s.tick_no();
-            RUN.with(|r| {
-                let mut g = r.borrow_mut();
-                let Some(run) = g.as_mut() else { return };
+            let key = s.key();
+            let Some(run) = get_run(key) else { return; };
+            hooks::with_world(key, || {
+                let mut run = run.lock().unwrap_or_else(|e| e.into_inner());
+                let run = &mut *run;
                 let n = run.ps.len();
+                run.eng.gmap.prepare(s.world().map(|(world, _)| world), hooks::map_bounds());
+                unsafe { run.pov.settle_damage(&s, t); }
                 // 선수·개체 포인터 표(AI 판단 함수 인자 대조 · 사거리 계산)
                 let (mut ptrs, mut ents) = ([0usize; 16], [0usize; 16]);
                 for i in 0..n { unsafe { ptrs[i] = s.player_ptr(i as u64); ents[i] = s.ent_ptr(s.ent(i as u64)); } }
@@ -180,7 +202,12 @@ impl StableMatchHook for Match {
                 }
                 if !run.champs_set { let c: Vec<String> = (0..n).map(|i| s.champ_name(i as u64)).collect(); if c.iter().all(|x| !x.is_empty()) {
                     // 12-02 2차: 우리 팀 = (포지션, 챔피언) 표 → 없으면 포지션 기본값(setup 이 이미 넣음)
-                    if let Some(side) = run.side {
+                    // Match origin can still be unknown during on_match_start.
+                    let side = s.origin().and_then(|o| crate::picks::our_side(o.kind, o.match_id, o.replay_id));
+                    run.origin = origin_text(&s);
+                    let side_value = side.map_or("null".to_string(), |x| x.to_string());
+                    write_lines(&format!("{} t={t}", run.origin), &format!("{{\"t\":\"our_side\",\"side\":{side_value}}}"));
+                    if let Some(side) = side {
                         let mut a = String::new();
                         for i in 0..n { if unsafe { s.team_of(i as u64) } != side { continue; }
                             let ln = unsafe { s.lane(i as u64) } as usize;

@@ -1,18 +1,24 @@
 //! 게임 AI 판단 함수의 반환값 잡기(소환사 주문 시점 신호) — 계산기 probe.rs 의 입구 점프(디투어) 방식을 옮긴 것.
 //! 0.8.0 정식 RVA(12-09 마이그 · 0.8.0b 값·근거 = REPORT tfm2_summoner_spells\RE\2026-12-09_0.8.0-재핀판정.md).
 //! ⚠엔진(engine.rs)은 신호를 이 RVAS 값으로 구분한다 → 주소를 바꾸면 tools/port_engine.py 의 ADDR 표도 같이 바꿀 것.
-//! 계산기와 다른 점: 게임은 경기 계산을 여러 스레드에서 돌릴 수 있다 → 프레임 스택·신호·선수/개체 포인터 표·텔레포트 주입 상태를 **스레드별**로 둔다.
-//! 이 스레드가 우리 엔진이 도는 경기가 아니면(개체 표가 비어 있음) 어느 훅도 아무것도 하지 않고 지나간다.
+//! 프레임 스택은 스레드별, 신호·선수/개체 포인터 표·텔레포트 주입 상태는 World별이다.
+//! 개체 표가 없는 World에선 AI 판단 훅이 건드리지 않는다.
 //! 입구 명령을 모르면(다른 모드가 이미 고쳤거나 버전이 다르면) 그 함수는 걸지 않는다(신호만 빠지고 게임은 그대로).
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 pub static GAME_BASE: AtomicUsize = AtomicUsize::new(0);
 /// 칸 순서 = 설치 순서. 0~3 판단 신호 · 4~6 시전 개시(스킬1·스킬2·궁 — 점멸 회피) ·
 /// 7~13 = 12-09 텔레포트: 합류 이득 · 내 도착틱 · 큰 플랜 처리 · 넥서스 마무리 시뮬 · 참가자 술어 · 가장 가까운 구조물 · 도착틱(끝내기 주입)
 /// 14~15 = 12-10 텔포 오는 아군: 「벗어나기 전에 죽나」(합류 이득 참가 아군 관문) · 합류 이득 전투 시뮬(RE 2026-12-10_합류이득-참가아군-텔포주입)
-pub const RVAS: [usize; 16] = [0xfbd7f0, 0xf79e40, 0x1052070, 0x121f070, 0x1f4ad50, 0x1f3ba80, 0x1f428a0,
-    0x1051290, 0x104e7c0, 0xfa8780, 0x10784f0, 0x1086f90, 0x1071870, 0x1086140, 0x10486f0, 0x104fd50];
+pub const RVAS: [usize; 18] = [0xfbd7f0, 0xf79e40, 0x1052070, 0x121f070, 0x1f4ad50, 0x1f3ba80, 0x1f428a0,
+    0x1051290, 0x104e7c0, 0xfa8780, 0x10784f0, 0x1086f90, 0x1071870, 0x1086140, 0x10486f0, 0x104fd50,
+    0x1c2bcb0, 0x1c44a50];
+// The two 0.8.0 core tick variants take World in RCX and a context in RDX.
+// Both increment World+0x143e8 and refresh vision before returning.
+const WORLD_TICK: usize = 16;
 /// 합류 이득 안의 「나」 도착틱 호출 복귀 주소(0x104e7c0 을 0x1051290 이 두 번째로 부른 자리 · 0.8.0b 0x1221cae)
 const RET_MYARR: usize = 0x10517da;
 /// 12-10 합류 이득 아군 반복문의 0x10486F0 호출 복귀 · 시뮬 ①(아군만) 호출 복귀 — 이 두 자리에서만 손댄다(0x10486F0 호출처 21곳 · 캐시 오염 방지 = 원본 결과를 받은 뒤 반환만 덮음)
@@ -35,9 +41,10 @@ const TPS: usize = 60;
 const MARK: usize = 0x7EED_F1F1_0000_0001;
 
 #[derive(Clone, Copy)]
-struct Fr { slot: usize, ret: usize, rsp: usize, a: [usize; 8] }
+struct Fr { slot: usize, ret: usize, rsp: usize, a: [usize; 8], prior_world: Option<usize> }
 struct Tls {
-    tick: usize, ptrs: [usize; 16], ents: [usize; 16], sig: Vec<(usize, usize, usize, [i64; 4])>, stk: Vec<Fr>, casts: Vec<Cast>,
+    tick: usize, ptrs: [usize; 16], ents: [usize; 16], sig: Vec<(usize, usize, usize, [i64; 4])>, casts: Vec<Cast>,
+    registered: bool, map_bounds: Option<(i64, i64)>,
     // 12-09 텔레포트(계산기 probe.rs 의 전역을 스레드별로)
     myarr: usize, subbed: usize, sret: [usize; 10], inj: [usize; 7], fin_last: [usize; 2],
     /// 12-10 이번 합류 이득에서 참가 아군으로 넣은 텔포 선수(번호) — 시뮬 ① 진입에서 도착틱을 고친다
@@ -46,9 +53,80 @@ struct Tls {
     arr: [[usize; 16]; 10],
 }
 impl Default for Tls {
-    fn default() -> Self { Tls { tick: 0, ptrs: [0; 16], ents: [0; 16], sig: vec![], stk: vec![], casts: vec![], myarr: usize::MAX, subbed: 0, sret: [0; 10], inj: [0; 7], fin_last: [0; 2], tpadd: vec![], arr: [[0; 16]; 10] } }
+    fn default() -> Self { Tls { tick: 0, ptrs: [0; 16], ents: [0; 16], sig: vec![], casts: vec![], registered: false, map_bounds: None, myarr: usize::MAX, subbed: 0, sret: [0; 10], inj: [0; 7], fin_last: [0; 2], tpadd: vec![], arr: [[0; 16]; 10] } }
 }
-thread_local! { static T: RefCell<Tls> = RefCell::new(Tls::default()); }
+thread_local! {
+    static T: RefCell<Tls> = RefCell::new(Tls::default());
+    static FRAMES: RefCell<Vec<Fr>> = const { RefCell::new(Vec::new()) };
+    static ACTIVE_WORLD: Cell<usize> = const { Cell::new(0) };
+    static RECENT_WORLD: Cell<usize> = const { Cell::new(0) };
+}
+static PARKED: OnceLock<Mutex<HashMap<usize, Tls>>> = OnceLock::new();
+
+fn switch_world(world: usize) -> usize {
+    let prev = ACTIVE_WORLD.with(Cell::get);
+    if prev != world {
+        let mut parked = PARKED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        T.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let next = parked.remove(&world).unwrap_or_default();
+            let old = std::mem::replace(&mut *slot, next);
+            if prev != 0 && old.registered {
+                parked.insert(prev, old);
+            }
+        });
+        ACTIVE_WORLD.with(|key| key.set(world));
+    }
+    prev
+}
+
+pub fn forget_world(world: usize) {
+    if let Some(parked) = PARKED.get() {
+        parked.lock().unwrap_or_else(|e| e.into_inner()).remove(&world);
+    }
+}
+
+pub fn current_world() -> usize {
+    let active = ACTIVE_WORLD.with(Cell::get);
+    if active != 0 { active } else { RECENT_WORLD.with(Cell::get) }
+}
+
+pub fn with_world<T>(world: usize, f: impl FnOnce() -> T) -> T {
+    struct Restore(usize);
+    impl Drop for Restore { fn drop(&mut self) { switch_world(self.0); } }
+    let prior = switch_world(world);
+    let _restore = Restore(prior);
+    RECENT_WORLD.with(|key| key.set(world));
+    f()
+}
+
+pub fn map_bounds() -> Option<(i64, i64)> {
+    T.with(|t| t.borrow().map_bounds)
+}
+
+fn start_native_tick(world: usize, context: usize) -> usize {
+    let prior = switch_world(world);
+    T.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.registered && t.map_bounds.is_none() {
+            t.map_bounds = read_word(context.saturating_add(8))
+                .filter(|&settings| ok_ptr(settings))
+                .and_then(|settings| {
+                    let (x,y) = (read_word(settings + 0x12b8)? as i64, read_word(settings + 0x12c0)? as i64);
+                    ((30_000..=30_000_000).contains(&x) && (30_000..=30_000_000).contains(&y)).then_some((x,y))
+                });
+        }
+    });
+    prior
+}
+
+fn finish_native_tick(world: usize, prior: usize) {
+    let tracked = T.with(|t| t.borrow().registered);
+    switch_world(prior);
+    if prior == 0 {
+        RECENT_WORLD.with(|key| key.set(if tracked { world } else { 0 }));
+    }
+}
 
 /// 엔진(계산기 코드 사본)이 `crate::hooks::TPSUB[i].store(v, Relaxed)` 로 쓰는 칸 — 이 스레드의 표에 쓴다(계산기는 전역 AtomicUsize)
 pub struct Slot(usize, usize);
@@ -76,14 +154,22 @@ pub fn ent(k: usize) -> usize { T.with(|t| t.borrow().ents[k & 15]) }
 pub fn set_tick(tick: usize, ptrs: [usize; 16], ents: [usize; 16]) { T.with(|t| { let mut t = t.borrow_mut(); t.tick = tick; t.ptrs = ptrs; t.ents = ents; }); }
 pub fn take_sig() -> Vec<(usize, usize, usize, [i64; 4])> { T.with(|t| std::mem::take(&mut t.borrow_mut().sig)) }
 /// 경기 시작: 신호·시전·텔레포트 칸을 비운다
-pub fn clear() { T.with(|t| { let mut t = t.borrow_mut(); t.sig.clear(); t.casts.clear(); t.arr = [[0; 16]; 10]; t.tpadd.clear(); t.fin_last = [0; 2]; t.inj = [0; 7]; t.subbed = 0; }); }
+pub fn clear() { T.with(|t| *t.borrow_mut() = Tls { registered: true, ..Tls::default() }); }
 pub fn take_casts() -> Vec<Cast> { T.with(|t| std::mem::take(&mut t.borrow_mut().casts)) }
 
-pub fn read_word(a: usize) -> Option<usize> {
+pub fn read_bytes(address: usize, out: &mut [u8]) -> bool {
     #[link(name = "kernel32")]
-    extern "system" { fn ReadProcessMemory(h: isize, a: usize, b: *mut usize, n: usize, r: *mut usize) -> i32; }
-    let (mut v, mut n) = (0usize, 0usize);
-    if unsafe { ReadProcessMemory(-1, a, &mut v, 8, &mut n) } != 0 && n == 8 { Some(v) } else { None }
+    extern "system" {
+        fn ReadProcessMemory(h: isize, a: usize, b: *mut u8, n: usize, r: *mut usize) -> i32;
+    }
+    let mut read = 0;
+    (unsafe { ReadProcessMemory(-1, address, out.as_mut_ptr(), out.len(), &mut read) != 0 })
+        && read == out.len()
+}
+
+pub fn read_word(a: usize) -> Option<usize> {
+    let mut bytes = [0; size_of::<usize>()];
+    read_bytes(a, &mut bytes).then(|| usize::from_ne_bytes(bytes))
 }
 pub unsafe fn rd<T: Copy>(a: usize) -> T { std::ptr::read_unaligned(a as *const T) }
 fn ok_ptr(p: usize) -> bool { p >= 0x10000 && p < (1 << 47) }
@@ -140,20 +226,30 @@ std::arch::global_asm!(
     f = sym ssp_det_enter,
 );
 extern "C" { fn ssp_ret_stub(); fn ssp_det_common(); }
-static CONT: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16];
-pub static CALLS: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16];
-pub static HITS: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16];
+static CONT: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
+pub static CALLS: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
+pub static HITS: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
 
 /// regs: +0 r9 · +8 r8 · +0x10 rdx · +0x18 rcx · +0x20 칸 · +0x28 = 입구 rsp(복귀 주소 자리)
 #[no_mangle]
 extern "C" fn ssp_det_enter(slot: usize, regs: usize) -> usize {
-    let slot = slot & 15;
+    if slot >= RVAS.len() { return 0; }
     let cont = CONT[slot].load(Relaxed);
     let _ = std::panic::catch_unwind(|| unsafe {
         let r = |o: usize| rd::<usize>(regs + o);
         let w = |o: usize, v: usize| *((regs + o) as *mut usize) = v;
         let rsp = regs + 0x28;
         let rva = RVAS[slot];
+        if slot >= WORLD_TICK {
+            let world = r(0x18);
+            if !ok_ptr(world) || !FRAMES.with(|f| f.borrow().len() < 1024) { return; }
+            let prior_world = start_native_tick(world, r(0x10));
+            FRAMES.with(|f| f.borrow_mut().push(Fr {
+                slot, ret: rd(rsp), rsp, a: [world, 0, 0, 0, 0, 0, 0, 0], prior_world: Some(prior_world),
+            }));
+            *(rsp as *mut usize) = ssp_ret_stub as *const () as usize;
+            return;
+        }
         // 우리 엔진이 도는 경기의 스레드만(개체 표가 비면 그냥 지나감)
         let Ok(Some(ents)) = T.try_with(|t| t.try_borrow().ok().map(|t| t.ents)) else { return };
         if ents.iter().all(|&e| e == 0) { return; }
@@ -194,7 +290,8 @@ extern "C" fn ssp_det_enter(slot: usize, regs: usize) -> usize {
                 let b = r(0); if !ok_ptr(b) { return; }
                 let _ = T.try_with(|t| { if let Ok(mut t) = t.try_borrow_mut() {
                     if t.tpadd.is_empty() { return; }
-                    let hz = t.stk.iter().rev().find(|p| RVAS[p.slot] == 0x1051290).map_or(6 * TPS, |p| (p.a[7] as u32 as usize).saturating_mul(TPS));
+                    let hz = FRAMES.with(|frames| frames.borrow().iter().rev().take_while(|p| p.prior_world.is_none())
+                        .find(|p| RVAS[p.slot] == 0x1051290).map_or(6 * TPS, |p| (p.a[7] as u32 as usize).saturating_mul(TPS)));
                     let (list, n, arr, an) = (rd::<usize>(b + 8), rd::<usize>(b + 0x10), rd::<usize>(rsp + 0x28), rd::<usize>(rsp + 0x30));
                     if !ok_ptr(list) || !ok_ptr(arr) || n > 8 || an > 8 { t.tpadd.clear(); return; }
                     for i in std::mem::take(&mut t.tpadd) {
@@ -218,8 +315,13 @@ extern "C" fn ssp_det_enter(slot: usize, regs: usize) -> usize {
             _ => {}
         }
         if skip { return; }
-        let f = Fr { slot, ret: rd(rsp), rsp, a: [r(0x18), r(0x10), r(0x8), r(0), a4, a5, a6, a7] };
-        let ok = T.try_with(|t| { let Ok(mut t) = t.try_borrow_mut() else { return false }; if t.stk.len() >= 1024 { return false; } t.stk.push(f); true }).unwrap_or(false);
+        let f = Fr { slot, ret: rd(rsp), rsp, a: [r(0x18), r(0x10), r(0x8), r(0), a4, a5, a6, a7], prior_world: None };
+        let ok = FRAMES.try_with(|frames| {
+            let Ok(mut frames) = frames.try_borrow_mut() else { return false; };
+            if frames.len() >= 1024 { return false; }
+            frames.push(f);
+            true
+        }).unwrap_or(false);
         if ok { *(rsp as *mut usize) = ssp_ret_stub as usize; }
     });
     cont
@@ -227,9 +329,14 @@ extern "C" fn ssp_det_enter(slot: usize, regs: usize) -> usize {
 #[no_mangle]
 extern "C" fn ssp_probe_ret(rax: usize, rdx: usize, r0: usize) -> usize {
     loop {
-        let f = T.with(|t| t.borrow_mut().stk.pop());
+        let f = FRAMES.with(|frames| frames.borrow_mut().pop());
         let Some(f) = f else { std::process::abort() }; // 복귀 주소를 바꿨는데 기록이 없음 = 돌아갈 곳을 모름
-        if f.rsp + 8 == r0 { let _ = std::panic::catch_unwind(|| unsafe { record(f, rax, rdx, r0) }); return f.ret; }
+        if let Some(prior) = f.prior_world {
+            let _ = std::panic::catch_unwind(|| finish_native_tick(f.a[0], prior));
+        } else if f.rsp + 8 == r0 {
+            let _ = std::panic::catch_unwind(|| unsafe { record(f, rax, rdx, r0) });
+        }
+        if f.rsp + 8 == r0 { return f.ret; }
         // 되감기 등으로 남은 옛 칸은 버린다
     }
 }
@@ -254,7 +361,7 @@ unsafe fn record(f: Fr, rax: usize, _rdx: usize, r0: usize) {
             if f.ret == GAME_BASE.load(Relaxed) + RET_MYARR {
                 let _ = T.try_with(|t| { if let Ok(mut t) = t.try_borrow_mut() {
                     t.myarr = rax;
-                    if let Some(p) = t.stk.last().copied() { if RVAS[p.slot] == 0x1051290 { if let Some(i) = pidx(p.a[3]) {
+                    if let Some(p) = FRAMES.with(|frames| frames.borrow().last().copied()) { if RVAS[p.slot] == 0x1051290 { if let Some(i) = pidx(p.a[3]) {
                         let hz = (p.a[7] as u32 as usize).saturating_mul(TPS); let ch = t.arr[0][i & 15];
                         if ch > 0 && ch <= hz && rax > hz { set_ret(ch); t.subbed = i + 1; }
                     } } }
@@ -402,7 +509,7 @@ unsafe fn det_install(base: usize, slot: usize, rva: usize) -> Result<usize, Str
     extern "system" {
         fn VirtualAlloc(a: usize, n: usize, t: u32, p: u32) -> usize;
         fn VirtualProtect(a: usize, n: usize, p: u32, o: *mut u32) -> i32;
-        fn FlushInstructionCache(h: isize, a: usize, n: usize) -> i32;
+        fn FlushInstructionCache(h: usize, a: usize, n: usize) -> i32;
     }
     let at = base + rva;
     let n = prologue_len(at).ok_or_else(|| format!("입구 명령 모름: {:02x?}", (0..16).map(|i| rd::<u8>(at + i)).collect::<Vec<_>>()))?;
@@ -420,9 +527,114 @@ unsafe fn det_install(base: usize, slot: usize, rva: usize) -> Result<usize, Str
     let mut j = vec![0xFF, 0x25, 0, 0, 0, 0]; j.extend_from_slice(&mem.to_le_bytes()); j.resize(n, 0xCC);
     std::ptr::copy_nonoverlapping(j.as_ptr(), at as *mut u8, n);
     VirtualProtect(at, n, old, &mut old);
-    FlushInstructionCache(-1, at, n);
+    FlushInstructionCache(usize::MAX, at, n);
     Ok(n)
 }
+/// 0.8.0 World tick dispatch slots. Scope the calls without altering either
+/// original function entry, which other mods can detour independently.
+const WORLD_VTABLE_SLOTS: [[usize; 2]; 2] = [
+    [0x48ecda8, 0x4955610],
+    [0x48ed100, 0x49552b8],
+];
+
+unsafe fn alloc_world_tick_stub(slot: usize) -> Option<usize> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn VirtualAlloc(a: usize, n: usize, t: u32, p: u32) -> usize;
+        fn FlushInstructionCache(h: usize, a: usize, n: usize) -> i32;
+    }
+    let stub = VirtualAlloc(0, 4096, 0x3000, 0x40);
+    if stub == 0 {
+        return None;
+    }
+    let mut bytes = [0u8; 19];
+    bytes[0] = 0xb8;
+    bytes[1..5].copy_from_slice(&(slot as u32).to_le_bytes());
+    bytes[5..7].copy_from_slice(&[0xff, 0x25]);
+    bytes[11..].copy_from_slice(&(ssp_det_common as *const () as usize).to_le_bytes());
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), stub as *mut u8, bytes.len());
+    FlushInstructionCache(usize::MAX, stub, bytes.len());
+    Some(stub)
+}
+
+unsafe fn install_world_ticks(base: usize) -> Vec<String> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn VirtualProtect(a: usize, n: usize, p: u32, o: *mut u32) -> i32;
+    }
+    let mut messages = Vec::new();
+    for (index, slots) in WORLD_VTABLE_SLOTS.iter().enumerate() {
+        let slot = WORLD_TICK + index;
+        let original = base + RVAS[slot];
+        let Some(stub) = alloc_world_tick_stub(slot) else {
+            messages.push("World tick scope: VirtualAlloc failed".to_string());
+            continue;
+        };
+        CONT[slot].store(original, Relaxed);
+        for rva in slots {
+            let at = base + rva;
+            let mut old = 0;
+            if read_word(at) != Some(original) || VirtualProtect(at, size_of::<usize>(), 0x04, &mut old) == 0 {
+                messages.push(format!("World tick scope {rva:#x}: vtable mismatch or unavailable"));
+                continue;
+            }
+            let cell = &*(at as *const AtomicUsize);
+            let patched = cell.compare_exchange(original, stub, Relaxed, Relaxed).is_ok();
+            VirtualProtect(at, size_of::<usize>(), old, &mut old);
+            messages.push(format!("World tick scope {rva:#x}: {}", if patched { "installed" } else { "vtable changed" }));
+        }
+    }
+    messages
+}
+
+#[cfg(test)]
+#[test]
+fn native_world_tick_scopes_hooks_and_restores_the_prior_world() {
+    extern "win64" fn fake_tick(world: usize, _: usize, a: usize, b: usize) -> usize {
+        if current_world() == world && map_bounds() == Some((1_937_454, 1_820_000)) {
+            TPSUB[0].store(a, Relaxed);
+            b
+        } else {
+            usize::MAX
+        }
+    }
+
+    extern "system" {
+        fn VirtualFree(address: usize, size: usize, kind: u32) -> i32;
+    }
+
+    let worlds = [0u64; 3];
+    let first = &worlds[0] as *const u64 as usize;
+    let second = &worlds[1] as *const u64 as usize;
+    let untracked = &worlds[2] as *const u64 as usize;
+    let mut settings = [0usize; 0x12c8 / size_of::<usize>()];
+    settings[0x12b8 / size_of::<usize>()] = 1_937_454;
+    settings[0x12c0 / size_of::<usize>()] = 1_820_000;
+    let context = [0usize, settings.as_ptr() as usize];
+
+    with_world(second, clear);
+    CONT[WORLD_TICK].store(fake_tick as *const () as usize, Relaxed);
+    let stub = unsafe { alloc_world_tick_stub(WORLD_TICK).unwrap() };
+    let tick: extern "win64" fn(usize, usize, usize, usize) -> usize = unsafe { std::mem::transmute(stub) };
+
+    with_world(first, || {
+        clear();
+        TPSUB[0].store(53, Relaxed);
+        assert_eq!(tick(second, context.as_ptr() as usize, 88, 71), 71);
+        assert_eq!(current_world(), first);
+        assert_eq!(TPSUB[0].load(Relaxed), 53);
+    });
+    with_world(second, || assert_eq!(TPSUB[0].load(Relaxed), 88));
+    assert_eq!(current_world(), second);
+    assert_eq!(tick(untracked, context.as_ptr() as usize, 0, 0), usize::MAX);
+    assert_eq!(current_world(), 0);
+
+    forget_world(first);
+    forget_world(second);
+    CONT[WORLD_TICK].store(0, Relaxed);
+    unsafe { VirtualFree(stub, 0, 0x8000); }
+}
+
 // ── 12-10 「텔포 오는 아군이 있으면 교전 판정을 짐으로 내리지 않는다」(RE 2026-12-10_교전판정-합류자모으기-evaluate_fight) ──
 // evaluate_fight(0x10ace70)는 이김·박빙이어도 「후퇴 아닌 적 ≥ 2 ∧ 6×TPS 안 합류 아군 없음」이면 짐(→ 후퇴)으로 내린다. 합류 아군을 찾았을 때 게임이 하는 일 =
 // `mov ecx, ebx`(판정 유지). 「합류 아군 없음」 갈래 두 곳을 스텁으로 돌려, 우리 팀에 착지점이 내 근처인 채널 중 아군이 있으면 찾았을 때와 똑같이 판정을 유지한다.
@@ -468,7 +680,7 @@ fn keep_stub(load_me: &[u8], on_lose: &[u8], back: usize) -> Vec<u8> {
 }
 unsafe fn keep_install(base: usize) -> Vec<String> {
     #[link(name = "kernel32")]
-    extern "system" { fn VirtualProtect(a: usize, n: usize, p: u32, o: *mut u32) -> i32; fn FlushInstructionCache(h: isize, a: usize, n: usize) -> i32; }
+    extern "system" { fn VirtualProtect(a: usize, n: usize, p: u32, o: *mut u32) -> i32; fn FlushInstructionCache(h: usize, a: usize, n: usize) -> i32; }
     let mut out = vec![];
     let mem = alloc_near(base); if mem == 0 { return vec!["교전 유지 패치: 가까운 메모리 없음".into()]; }
     // 주 갈래 스텁: 짐 = `mov cl,1`, 유지 = `mov ecx,ebx` — 둘 다 0x10ad6d1 로
@@ -486,7 +698,7 @@ unsafe fn keep_install(base: usize) -> Vec<String> {
         let cur: Vec<u8> = (0..want.len()).map(|k| rd::<u8>(a + k)).collect();
         if cur != want { out.push(format!("교전 유지 패치 {name} 건너뜀: 원래 바이트 다름 {cur:02x?}")); return; }
         let mut old = 0u32; if VirtualProtect(a, new.len(), 0x40, &mut old) == 0 { out.push(format!("교전 유지 패치 {name} 실패: VirtualProtect")); return; }
-        std::ptr::copy_nonoverlapping(new.as_ptr(), a as *mut u8, new.len()); VirtualProtect(a, new.len(), old, &mut old); FlushInstructionCache(-1, a, new.len());
+        std::ptr::copy_nonoverlapping(new.as_ptr(), a as *mut u8, new.len()); VirtualProtect(a, new.len(), old, &mut old); FlushInstructionCache(usize::MAX, a, new.len());
         out.push(format!("교전 유지 패치 {name} game+0x{:x} 설치", a - base));
     };
     let r1 = (mem as i64 - (base + next) as i64) as i32; let mut p1 = vec![0x0f, 0x84]; p1.extend_from_slice(&r1.to_le_bytes());
@@ -500,7 +712,8 @@ pub fn install() -> Vec<String> {
     extern "system" { fn GetModuleHandleW(n: *const u16) -> usize; }
     let base = unsafe { GetModuleHandleW(std::ptr::null()) };
     GAME_BASE.store(base, Relaxed);
-    let mut v: Vec<String> = RVAS.iter().enumerate().map(|(i, r)| match unsafe { det_install(base, i, *r) } { Ok(n) => format!("훅 game+0x{r:x} 설치(입구 {n}B)"), Err(e) => format!("훅 game+0x{r:x} 실패: {e}") }).collect();
+    let mut v: Vec<String> = RVAS[..WORLD_TICK].iter().enumerate().map(|(i, r)| match unsafe { det_install(base, i, *r) } { Ok(n) => format!("훅 game+0x{r:x} 설치(입구 {n}B)"), Err(e) => format!("훅 game+0x{r:x} 실패: {e}") }).collect();
+    v.extend(unsafe { install_world_ticks(base) });
     // 12-10 릴리스: 교전 판정 패치는 설정이 켜졌을 때만 게임 코드에 쓴다(기본 꺼짐 — 꺼진 기능 때문에 게임 바이트를 바꾸지 않게)
     if crate::spcfg::c().tp_keep_fight { v.extend(unsafe { keep_install(base) }); }
     v

@@ -1,7 +1,8 @@
 use super::*;
 use crate::pov::{
-    tfm2_summoner_spells_cast_v1 as cast, tfm2_summoner_spells_damage_v1 as damage,
-    tfm2_summoner_spells_set_manual_v1 as set_manual, tfm2_summoner_spells_state_v1 as state,
+    tfm2_summoner_spells_cast as cast, tfm2_summoner_spells_damage_observed as damage,
+    tfm2_summoner_spells_damage_requested as damage_requested,
+    tfm2_summoner_spells_set_manual as set_manual, tfm2_summoner_spells_state as state,
 };
 use mod_api_stable::{EntityHandleV1, PlayerHandleV1, SimCtxV1, SimVtableV1};
 use std::{ffi::c_void, mem::size_of, ptr};
@@ -20,6 +21,8 @@ struct Fixture {
     unused_world: [usize; 2],
     tick: usize,
     entities: [Entity; 6],
+    defer_damage: bool,
+    pending_damage: Vec<(usize, usize)>,
 }
 
 unsafe fn world<'a>(state: *const c_void) -> &'a Fixture {
@@ -110,11 +113,20 @@ unsafe extern "C" fn deal(
     _: u32,
     _: u32,
 ) -> bool {
-    let victim = &mut world_mut(state).entities[target];
+    let fixture = world_mut(state);
+    if fixture.defer_damage {
+        fixture.pending_damage.push((target, amount));
+    } else {
+        apply_damage(fixture, target, amount);
+    }
+    true
+}
+
+fn apply_damage(fixture: &mut Fixture, target: usize, amount: usize) {
+    let victim = &mut fixture.entities[target];
     let absorbed = amount.min(victim.shield);
     victim.shield -= absorbed;
     victim.hp = victim.hp.saturating_sub(amount - absorbed);
-    true
 }
 
 fn with_sim(test: impl FnOnce(*mut Fixture, &mut StableSim<'_>)) {
@@ -128,6 +140,8 @@ fn with_sim(test: impl FnOnce(*mut Fixture, &mut StableSim<'_>)) {
     let mut fixture = Fixture {
         unused_world: [0; 2],
         tick: 100,
+        defer_damage: false,
+        pending_damage: Vec::new(),
         entities: [
             make(0, 0, 80_000),
             make(0, 0, 200_000),
@@ -167,9 +181,7 @@ fn with_sim(test: impl FnOnce(*mut Fixture, &mut StableSim<'_>)) {
     };
     let mut sim = unsafe { StableSim::from_raw(&mut context).unwrap() };
     Match.on_match_start(&mut sim);
-    RUN.with(|r| {
-        let mut state = r.borrow_mut();
-        let run = state.as_mut().unwrap();
+    edit_run(fixture, |run| {
         run.eng.assign(
             0,
             &["teleport".to_string(), "ignite".to_string()],
@@ -184,6 +196,16 @@ fn with_sim(test: impl FnOnce(*mut Fixture, &mut StableSim<'_>)) {
         });
     });
     test(fixture, &mut sim);
+}
+
+fn edit_run(fixture: *mut Fixture, f: impl FnOnce(&mut Run)) {
+    let run = get_run(fixture as usize).unwrap();
+    f(&mut run.lock().unwrap());
+}
+
+fn advance(fixture: *mut Fixture, sim: &mut StableSim<'_>, tick: usize) {
+    unsafe { (*fixture).tick = tick };
+    Match.on_match_tick(sim, 0);
 }
 
 fn read_state(tick: u64) -> [i64; 12] {
@@ -285,7 +307,7 @@ fn manual_teleport_cancels_when_destination_ward_expires() {
         assert_eq!(read_state(101)[11], 1);
         let end = read_state(101)[9] as usize;
 
-        RUN.with(|r| r.borrow_mut().as_mut().unwrap().eng.wards[0].until = end);
+        edit_run(fixture, |run| run.eng.wards[0].until = end);
         unsafe { (*fixture).tick = end };
         Match.on_match_tick(sim, 0);
         assert_eq!(unsafe { (*fixture).entities[0].xy }, (80_000, 100_000));
@@ -296,9 +318,7 @@ fn manual_teleport_cancels_when_destination_ward_expires() {
 #[test]
 fn targeted_cast_uses_positions_after_earlier_same_tick_flash() {
     with_sim(|fixture, sim| {
-        RUN.with(|r| {
-            let mut state = r.borrow_mut();
-            let run = state.as_mut().unwrap();
+        edit_run(fixture, |run| {
             let mut out = String::new();
             run.eng.assign(
                 0,
@@ -321,5 +341,105 @@ fn targeted_cast_uses_positions_after_earlier_same_tick_flash() {
         let mut other = [0; 12];
         assert_eq!(unsafe { state(101, 2, &mut other) }, 12);
         assert_eq!(&other[10..12], &[100, -6]);
+    });
+}
+
+#[test]
+fn deferred_ignite_exposes_its_attribution_before_damage_is_applied() {
+    with_sim(|fixture, sim| {
+        unsafe {
+            (*fixture).defer_damage = true;
+            (*fixture).entities[2].shield = 10;
+        }
+        assert_eq!(cast(100, 0, 1, 1, 2, 0), 1);
+        advance(fixture, sim, 101);
+        advance(fixture, sim, 102);
+
+        let mut observed = [[0; 7]; 2];
+        let mut requested = [[0; 6]; 2];
+        assert_eq!(unsafe { damage(102, 0, observed.as_mut_ptr(), 2) }, 0);
+        assert_eq!(
+            unsafe { damage_requested(102, 0, requested.as_mut_ptr(), 2) },
+            1
+        );
+        assert_eq!(requested[0], [1, 102, 4, 0, 2, 24]);
+        assert_eq!(unsafe { (*fixture).entities[2].hp }, 1000);
+
+        for (target, amount) in unsafe { std::mem::take(&mut (*fixture).pending_damage) } {
+            apply_damage(unsafe { &mut *fixture }, target, amount);
+        }
+        advance(fixture, sim, 103);
+        assert_eq!(unsafe { damage(103, 0, observed.as_mut_ptr(), 2) }, 1);
+        assert_eq!(observed[0], [1, 102, 4, 0, 2, 14, 10]);
+        assert_eq!(
+            unsafe { damage_requested(103, 1, requested.as_mut_ptr(), 2) },
+            0
+        );
+    });
+}
+
+#[test]
+fn manual_flash_respects_large_map_bounds_and_live_terrain() {
+    for (start, target, outcome) in [
+        (1_000_000, 1_050_000, 1),
+        (1_070_000, 1_100_000, -5),
+        (1_925_000, 1_937_454, -5),
+    ] {
+        with_sim(|fixture, sim| {
+            edit_run(fixture, |run| {
+                run.eng.gmap = crate::map_geometry::Geometry::fixture(1_937_454, (17, 1));
+                run.eng.assign(
+                    0,
+                    &["flash".into(), "ghost".into()],
+                    "test",
+                    &mut String::new(),
+                );
+            });
+            unsafe { (*fixture).entities[0].xy.0 = start };
+            assert_eq!(cast(100, 0, 0, 2, target, 100_000), 1);
+            advance(fixture, sim, 101);
+            assert_eq!(read_state(101)[11], outcome);
+            assert_eq!(
+                unsafe { (*fixture).entities[0].xy.0 },
+                if outcome == 1 { target as u64 } else { start }
+            );
+        });
+    }
+}
+
+#[test]
+fn overlapping_worlds_keep_their_inputs_damage_and_native_state_separate() {
+    use std::sync::atomic::Ordering::Relaxed;
+    with_sim(|first, a| {
+        with_sim(|second, b| {
+            let a_world = first as usize;
+            let b_world = second as usize;
+            hooks::with_world(a_world, || {
+                hooks::TPSUB[0].store(77, Relaxed);
+                assert_eq!(set_manual(100, 0, 1), 0);
+                assert_eq!(cast(100, 0, 1, 1, 2, 0), 1);
+                hooks::with_world(b_world, || assert_eq!(hooks::TPSUB[0].load(Relaxed), 0));
+                assert_eq!(hooks::TPSUB[0].load(Relaxed), 77);
+            });
+
+            advance(second, b, 101);
+            assert_eq!(&read_state(101)[8..], &[0, -1, -1, 0]);
+            advance(first, a, 101);
+            assert_eq!(&read_state(101)[8..], &[1, -1, 100, 1]);
+
+            advance(first, a, 102);
+            advance(second, b, 102);
+            let mut rows = [[0; 6]; 2];
+            assert_eq!(unsafe { damage_requested(102, 0, rows.as_mut_ptr(), 2) }, 0);
+            std::thread::spawn(move || {
+                hooks::with_world(a_world, || {
+                    assert_eq!(read_state(102)[8], 1);
+                    assert_eq!(unsafe { damage_requested(102, 0, rows.as_mut_ptr(), 2) }, 1);
+                    assert_eq!(rows[0], [1, 102, 4, 0, 2, 24]);
+                })
+            })
+            .join()
+            .unwrap();
+        });
     });
 }

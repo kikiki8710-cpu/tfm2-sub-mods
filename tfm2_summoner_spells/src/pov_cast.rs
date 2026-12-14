@@ -48,10 +48,7 @@ pub(super) unsafe fn apply(
     match spell {
         Sp::Flash => {
             let (x, y) = (command.a, command.b);
-            if !(0..960_000).contains(&x)
-                || !(0..960_000).contains(&y)
-                || !walkable(&eng.gmap, x, y)
-            {
+            if !eng.gmap.walkable(x, y) {
                 return BAD_TARGET;
             }
             if !in_range((x as u64, y as u64)) {

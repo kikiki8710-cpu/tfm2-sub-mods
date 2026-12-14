@@ -30,6 +30,15 @@ pub(crate) struct Cast {
     pub b: i64,
 }
 
+struct PendingDamage {
+    tick: usize,
+    source: u64,
+    target: u64,
+    amount: u64,
+    hp_before: u64,
+    shield_before: u64,
+}
+
 #[derive(Default)]
 pub(crate) struct MatchState {
     controls: Vec<(usize, usize, bool)>,
@@ -37,6 +46,9 @@ pub(crate) struct MatchState {
     results: [Option<(usize, isize)>; MAX_PLAYERS],
     damage: VecDeque<[u64; 7]>,
     last_damage_id: u64,
+    queued_damage: VecDeque<[u64; 6]>,
+    last_queued_id: u64,
+    pending_damage: Vec<PendingDamage>,
 }
 
 impl MatchState {
@@ -124,29 +136,79 @@ impl MatchState {
         ]);
     }
 
+    /// Reconcile deferred effects on the following simulation tick. Other damage
+    /// or healing can share the interval, so this stream is an observation.
+    pub unsafe fn settle_damage(&mut self, sim: &Sim, now: usize) {
+        let pending = std::mem::take(&mut self.pending_damage);
+        let mut available = std::collections::HashMap::new();
+        for pulse in pending {
+            if pulse.tick.saturating_add(1) != now {
+                continue;
+            }
+            let (hp, shield) = available.entry(pulse.target).or_insert_with(|| {
+                let hp_now = sim.hp(pulse.target).map_or(0, |(hp, _)| hp as u64);
+                let shield_now = sim.pget(136, pulse.target);
+                (
+                    pulse.hp_before.saturating_sub(hp_now),
+                    pulse.shield_before.saturating_sub(shield_now),
+                )
+            });
+            let shield_loss = (*shield).min(pulse.amount);
+            let hp_loss = (*hp).min(pulse.amount - shield_loss);
+            *shield -= shield_loss;
+            *hp -= hp_loss;
+            self.record_damage(
+                pulse.tick,
+                Sp::Ignite,
+                pulse.source,
+                pulse.target,
+                hp_loss,
+                shield_loss,
+            );
+        }
+    }
+
     pub unsafe fn ignite_pulse(
         &mut self,
         sim: &Sim,
         tick: usize,
-        src: u64,
+        source: u64,
         target: u64,
         amount: usize,
     ) {
-        let Some((hp_before, _)) = sim.hp(target) else {
-            return;
-        };
+        let hp_before = sim.hp(target).map_or(0, |(hp, _)| hp as u64);
         let shield_before = sim.pget(136, target);
-        if sim.sp_dmg_fixed(src, target, amount) {
-            let hp_after = sim.hp(target).map_or(0, |(hp, _)| hp);
-            let shield_after = sim.pget(136, target);
-            self.record_damage(
+        if !sim.sp_dmg_fixed(source, target, amount) {
+            return;
+        }
+        self.last_queued_id += 1;
+        if self.queued_damage.len() == DAMAGE_HISTORY {
+            self.queued_damage.pop_front();
+        }
+        self.queued_damage.push_back([
+            self.last_queued_id,
+            tick as u64,
+            spell_id(Sp::Ignite) as u64,
+            source - 1,
+            target - 1,
+            amount as u64,
+        ]);
+
+        let hp_after = sim.hp(target).map_or(0, |(hp, _)| hp as u64);
+        let shield_after = sim.pget(136, target);
+        let hp_loss = hp_before.saturating_sub(hp_after);
+        let shield_loss = shield_before.saturating_sub(shield_after);
+        if hp_loss != 0 || shield_loss != 0 {
+            self.record_damage(tick, Sp::Ignite, source, target, hp_loss, shield_loss);
+        } else {
+            self.pending_damage.push(PendingDamage {
                 tick,
-                Sp::Ignite,
-                src,
+                source,
                 target,
-                hp_before.saturating_sub(hp_after) as u64,
-                shield_before.saturating_sub(shield_after),
-            );
+                amount: amount as u64,
+                hp_before,
+                shield_before,
+            });
         }
     }
 }
@@ -182,7 +244,7 @@ pub(crate) fn targeting(spell: Sp) -> (i64, i64) {
 }
 
 #[no_mangle]
-pub extern "C" fn tfm2_summoner_spells_set_manual_v1(tick: u64, player: u64, on: u32) -> isize {
+pub extern "C" fn tfm2_summoner_spells_set_manual(tick: u64, player: u64, on: u32) -> isize {
     with_pov_run(tick, |run, tick| {
         let player = player as usize;
         if player >= run.ps.len() {
@@ -194,7 +256,7 @@ pub extern "C" fn tfm2_summoner_spells_set_manual_v1(tick: u64, player: u64, on:
 }
 
 #[no_mangle]
-pub extern "C" fn tfm2_summoner_spells_cast_v1(
+pub extern "C" fn tfm2_summoner_spells_cast(
     tick: u64,
     player: u64,
     slot: u32,
@@ -227,7 +289,7 @@ pub extern "C" fn tfm2_summoner_spells_cast_v1(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tfm2_summoner_spells_state_v1(
+pub unsafe extern "C" fn tfm2_summoner_spells_state(
     tick: u64,
     player: u64,
     out: *mut [i64; 12],
@@ -276,7 +338,7 @@ pub unsafe extern "C" fn tfm2_summoner_spells_state_v1(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tfm2_summoner_spells_damage_v1(
+pub unsafe extern "C" fn tfm2_summoner_spells_damage_observed(
     tick: u64,
     after_id: u64,
     out: *mut [u64; 7],
@@ -290,6 +352,36 @@ pub unsafe extern "C" fn tfm2_summoner_spells_damage_v1(
         for row in run
             .pov
             .damage
+            .iter()
+            .filter(|row| row[0] > after_id)
+            .take(cap)
+        {
+            unsafe {
+                out.add(count).write(*row);
+            }
+            count += 1;
+        }
+        count as isize
+    })
+}
+
+/// Successful requests submitted to the game. The amount is the input to the
+/// damage pipeline, before shields, mitigation or overkill.
+#[no_mangle]
+pub unsafe extern "C" fn tfm2_summoner_spells_damage_requested(
+    tick: u64,
+    after_id: u64,
+    out: *mut [u64; 6],
+    cap: usize,
+) -> isize {
+    with_pov_run(tick, |run, _| {
+        if out.is_null() && cap != 0 {
+            return UNAVAILABLE;
+        }
+        let mut count = 0;
+        for row in run
+            .pov
+            .queued_damage
             .iter()
             .filter(|row| row[0] > after_id)
             .take(cap)

@@ -1,15 +1,20 @@
-# Summoner Spells Public API v1
+# Summoner Spells Public API
 
-Available in Summoner Spells v0.3.6 for TFM2 0.8.0 on Windows. This API lets other mods read spell state and targeting rules, toggle automatic casting per player, submit cast requests, and read damage events by spell. Resolve the optional C ABI exports from the loaded tfm2_summoner_spells.dll using GetModuleHandleW and GetProcAddress.
+Available in Summoner Spells v0.3.7 for TFM2 0.8.0 on Windows. This API lets other mods read spell state and targeting rules, toggle automatic casting per player, submit cast requests, and read damage events by spell. Resolve the optional C ABI exports from the loaded tfm2_summoner_spells.dll using `GetModuleHandleW` and `GetProcAddress`. Integrations built against v0.3.6 need to update their export lookups. The existing state, casting, manual-mode, and observed-damage signatures carry over.
 
 ```rust
 extern "C" {
-    fn tfm2_summoner_spells_set_manual_v1(tick: u64, player: u64, on: u32) -> isize;
-    fn tfm2_summoner_spells_cast_v1(tick: u64, player: u64, slot: u32,
-                                  target_kind: u32, a: i64, b: i64) -> isize;
-    fn tfm2_summoner_spells_state_v1(tick: u64, player: u64, out: *mut [i64; 12]) -> isize;
-    fn tfm2_summoner_spells_damage_v1(tick: u64, after_id: u64,
-                                    out: *mut [u64; 7], cap: usize) -> isize;
+    fn tfm2_summoner_spells_set_manual(tick: u64, player: u64, on: u32) -> isize;
+    fn tfm2_summoner_spells_cast(
+        tick: u64, player: u64, slot: u32, target_kind: u32, a: i64, b: i64,
+    ) -> isize;
+    fn tfm2_summoner_spells_state(tick: u64, player: u64, out: *mut [i64; 12]) -> isize;
+    fn tfm2_summoner_spells_damage_observed(
+        tick: u64, after_id: u64, out: *mut [u64; 7], cap: usize,
+    ) -> isize;
+    fn tfm2_summoner_spells_damage_requested(
+        tick: u64, after_id: u64, out: *mut [u64; 6], cap: usize,
+    ) -> isize;
 }
 ```
 
@@ -23,7 +28,7 @@ Reads reflect the last completed Summoner Spells hook. To read a cast result sub
 
 ## HUD state and target selection
 
-state_v1 writes 12 i64 values in order:
+state writes 12 i64 values in order:
 
 | Index | Value |
 |---:|---|
@@ -38,7 +43,7 @@ An empty slot is [-1, -1, -1, 0]. The cooldown-ready tick includes the shared su
 
 | Spell ID | Spell | Valid input |
 |---:|---|---|
-| 0 | Flash | Map point within range on walkable terrain |
+| 0 | Flash | Map point within range and on walkable terrain in the active map |
 | 1 | Ghost | Self |
 | 2 | Heal | Self, or another living allied champion within range; the caster is healed in both cases |
 | 3 | Barrier | Self |
@@ -60,9 +65,9 @@ For ward coordinates, use the exact values from tfm2_wards_points_v1. Manual Tel
 
 ## Returns
 
-- set_manual_v1: 0 means queued.
-- state_v1: 12 means the state buffer was written.
-- cast_v1: 1 means queued. Read the cast result in state_v1.
+- set_manual: 0 means queued.
+- state: 12 means the state buffer was written.
+- cast: 1 means queued. Read the cast result in state.
 - Cast result 1 means the effect was cast. For Teleport it means the channel started. The channel can subsequently be interrupted.
 
 | Code | Meaning |
@@ -79,10 +84,16 @@ For ward coordinates, use the exact values from tfm2_wards_points_v1. Manual Tel
 
 ## Damage attribution and death recap
 
-damage_v1 writes up to cap rows after after_id in ascending order and returns the number written:
+Both functions write up to `cap` rows in ascending event ID order and return the number written. Each stream retains its newest 2048 events per simulation. Maintain a separate `after_id` for each stream. Start at 0 for each simulation and advance to the last ID returned.
+
+Use `damage_requested` to identify Ignite in a death recap. It reports each Ignite pulse the game accepts, including pulses queued for application later in the tick. Match by tick and entity IDs against the game's damage log when you need the applied damage. `requested_damage` is the amount submitted to the game before shields and other effects.
+
+```text
+[event_id, tick, spell_id, source_entity_id, target_entity_id, requested_damage]
+```
+
+`damage_observed` reports the HP and shield loss observed after a pulse. If the game applies the damage later in the tick, the observed HP and shield loss becomes readable after the next Summoner Spells hook. The row still carries the original pulse tick. Other damage or healing in that interval can affect the observed loss, which is capped at the requested amount. Pulses with no observed loss produce no row.
 
 ```text
 [event_id, tick, spell_id, source_entity_id, target_entity_id, hp_lost, shield_lost]
 ```
-
-Start with after_id=0 and advance it to the last received event ID. The newest 2048 damage events are retained per simulation. The API records each Ignite pulse following the game's typed damage call, with actual observed HP/shield loss. Use the spell ID to label the damage already seen by your recap as Ignite, or use these rows as the source for those damage entries. Counting both streams as separate damage would double-count the pulse.

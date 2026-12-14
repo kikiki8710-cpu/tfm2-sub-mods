@@ -73,7 +73,7 @@ pub struct Eng {
     pub champs: Vec<String>, pub grid: usize,
     dash: std::collections::HashMap<String, Vec<usize>>, // 챔피언 → 돌진·이동기 칸(LAB_DASH json, ef5810 훅으로 모은 것)
     pub wall_fix: u64, pub wall_fail: u64,
-    pub gmap: Vec<u8>,
+    pub gmap: crate::map_geometry::Geometry,
     /// 12-10 와드 텔레포트: 양 팀 와드 목록 — 호스트가 매 틱 채운다(계산기 = wards 엔진 · 게임 = tfm2_wards 모드가 내보내는 목록). 비어 있으면 와드 텔레포트 없음
     pub wards: Vec<WardPt>,
     /// 12-10 와드 텔레포트 [와드로 출발, 와드가 사라져 취소, 와드에 착지]
@@ -101,7 +101,7 @@ impl Eng {
             ld.unknown.iter().map(|k| format!("\"{}\"", esc(k))).collect::<Vec<_>>().join(","),
             ld.used.iter().map(|(k, v)| format!("\"{}\":\"{}\"", esc(k), esc(v))).collect::<Vec<_>>().join(","));
         crate::spcfg::set(ld.cfg);
-        Eng { cfgline, on, team, tps, manual: 0, slots: vec![vec![]; n], dots: vec![], used: vec![[0; 8]; n], tp: vec![None; n], home: vec![(0, 0); n], field: vec![(0, 0); n], recall_ticks: 0, lanes: vec![9; n], tp_stat: [0; 9], wards: vec![], ward_stat: [0; 3], fin_stat: [0; 4], gh_stat: [0; 3], ccseen: [(0, 0); 16], gcd: vec![0; n], hist: vec![[0; 64]; n], unmapped: 0, vis_skip: 0, lock: vec![0; n], cc_skip: 0, tower_skip: 0, esc_fight_skip: 0, projlog: false, proj_seen: Default::default(), threats: vec![], skdmg: Default::default(), cl_pend: vec![0; n], br_stat: [0; 4], ehist: vec![[0; 64]; n], br_last: vec![0; n], ptag: vec![-1; n], obj_stat: [0; 6], ath: vec![], objs: vec![], obj_ep: vec![], obj_ep_stat: [0; 6], dodge_n: 0, dodge_nospot: 0, notice: [0; 6], notice_late: Default::default(), commit: vec![(usize::MAX, 0); n], rchk: (0, 0, 0, vec![]), flash_skip: 0, flee_skip: 0, champs: vec![], grid: 0, dash: load_dash(), wall_fix: 0, wall_fail: 0, gmap: load_map(), fcheck: vec![], tpw: vec![], tw: vec![], phist: vec![[(0, 0); 64]; n], tw_at: 0, dbg: false, teams: vec![], nx: vec![], fin_dest: vec![None; n] }
+        Eng { cfgline, on, team, tps, manual: 0, slots: vec![vec![]; n], dots: vec![], used: vec![[0; 8]; n], tp: vec![None; n], home: vec![(0, 0); n], field: vec![(0, 0); n], recall_ticks: 0, lanes: vec![9; n], tp_stat: [0; 9], wards: vec![], ward_stat: [0; 3], fin_stat: [0; 4], gh_stat: [0; 3], ccseen: [(0, 0); 16], gcd: vec![0; n], hist: vec![[0; 64]; n], unmapped: 0, vis_skip: 0, lock: vec![0; n], cc_skip: 0, tower_skip: 0, esc_fight_skip: 0, projlog: false, proj_seen: Default::default(), threats: vec![], skdmg: Default::default(), cl_pend: vec![0; n], br_stat: [0; 4], ehist: vec![[0; 64]; n], br_last: vec![0; n], ptag: vec![-1; n], obj_stat: [0; 6], ath: vec![], objs: vec![], obj_ep: vec![], obj_ep_stat: [0; 6], dodge_n: 0, dodge_nospot: 0, notice: [0; 6], notice_late: Default::default(), commit: vec![(usize::MAX, 0); n], rchk: (0, 0, 0, vec![]), flash_skip: 0, flee_skip: 0, champs: vec![], grid: 0, dash: load_dash(), wall_fix: 0, wall_fail: 0, gmap: crate::map_geometry::Geometry::load(), fcheck: vec![], tpw: vec![], tw: vec![], phist: vec![[(0, 0); 64]; n], tw_at: 0, dbg: false, teams: vec![], nx: vec![], fin_dest: vec![None; n] }
     }
     /// 선수별 주문 배정(포지션 = player_lane: 0 탑 · 1 정글 · 2 미드 · 3 원딜 · 4 서폿)
     pub unsafe fn setup(&mut self, sm: &Sim, ps: &[u64], out: &mut String) {
@@ -180,13 +180,6 @@ fn slot_ok_raw(a: &P, k: usize, b: &P) -> bool {
 }
 /// 막힘 지도로 그 좌표가 지나갈 수 있는 칸인가(칸 = min(좌표 ÷ 32000, 29)) — 지도 = LAB_MAP 파일(900자 0/1)
 /// 12-01: 거리표 입구 f25c30 의 rcx(지도 구조체 +0x78)를 훅으로 잡아 세 경기에서 같음(벽 90칸)을 확인하고 파일로 둠. 월드에서 고정 포인터는 못 찾음
-fn walkable(g: &[u8], x: i64, y: i64) -> bool {
-    if g.len() != 900 { return true; }
-    if x < 0 || y < 0 { return false; }
-    let (cx, cy) = (((x / 32000) as usize).min(29), ((y / 32000) as usize).min(29));
-    g[cy * 30 + cx] == 0
-}
-fn load_map() -> Vec<u8> { crate::hooks::mod_file("map.txt").and_then(|p| std::fs::read_to_string(p).ok()).map(|t| t.trim().bytes().map(|b| (b == b'1') as u8).collect()).filter(|v: &Vec<u8>| v.len() == 900).unwrap_or_default() }
 /// 몸집 = +0x678 × (100 + radius_mult +0x468) / 100 (+0x468 == 0 이면 +0x678) — 명세 1045170
 fn radius(tw: bool, ep: usize) -> i64 { let r0 = re(tw, ep + 0x708) as i64; let m = re(tw, ep + 0x4e0) as u32 as i32 as i64; if m == 0 { r0 } else { r0 * (100 + m) / 100 } }
 /// 칸 k(0 평타 · 1 스킬1 · 2 스킬2 · 3 궁)로 대상에게 닿는 거리 — 명세 1045170/1088170 의 식에서 칸 함수 두 항(vt+0x228·vt+0x220)만 뺀 근사
@@ -619,7 +612,7 @@ unsafe fn dodge(eng: &mut Eng, sm: &Sim, st: &[P], i: usize, t: usize, out: &mut
     for a in 0..16 { for frac in [1.0f64, 0.66] {
         let an = a as f64 * std::f64::consts::PI / 8.0; let r = fl() as f64 * frac;
         let (nx, ny) = ((st[i].x as f64 + an.cos() * r) as i64, (st[i].y as f64 + an.sin() * r) as i64);
-        if nx < U || ny < U || nx > 960000 - U || ny > 960000 - U || !walkable(&eng.gmap, nx, ny) { continue; }
+        if !eng.gmap.in_inset(nx, ny, U) || !eng.gmap.walkable(nx, ny) { continue; }
         let land = P { x: nx, y: ny, ..st[i] };
         if eng.tw.iter().any(|w| w.team != st[i].team && dist(&land, w) <= slot_reach(w, 0, &st[i]).unwrap_or(0) + un(cf.in_tower_margin)) { continue; }
         if eng.threats.iter().any(|o| o.team != st[i].team && threat_hit(o, nx, ny, m).map_or(false, |h| h > t && h <= t + tps)) { continue; }
@@ -662,9 +655,8 @@ unsafe fn flash(eng: &mut Eng, sm: &Sim, st: &[P], i: usize, t: usize, _off: boo
         let mut pick = None; let mut walled = false;
         let mut r = fl();
         while r >= U {
-            let nx = (st[i].x as f64 + dx / l * r as f64).clamp(U as f64, 960000.0 - U as f64) as i64;
-            let ny = (st[i].y as f64 + dy / l * r as f64).clamp(U as f64, 960000.0 - U as f64) as i64;
-            if !walkable(&eng.gmap, nx, ny) { walled = true; r -= U / 2; continue; }
+            let (nx, ny) = eng.gmap.clamp_inset(st[i].x as f64 + dx / l * r as f64, st[i].y as f64 + dy / l * r as f64, U);
+            if !eng.gmap.walkable(nx, ny) { walled = true; r -= U / 2; continue; }
             let land = P { x: nx, y: ny, ..*&st[i] };
             // 12-02(1호기 01:39 bubble — 적 포탑 아래로 도망 점멸): 적 포탑 사거리(+여유) 안이면 그 방향은 버림
             if eng.tw.iter().any(|w| w.team != st[i].team && dist(&land, w) <= slot_reach(w, 0, &st[i]).unwrap_or(0) + un(cf.in_tower_margin)) { eng.tower_skip += 1; break; }
@@ -739,11 +731,11 @@ unsafe fn flash_to(eng: &mut Eng, sm: &Sim, st: &[P], i: usize, j: usize, t: usi
         for rr in [r as f64 * 0.5, r as f64 * 0.85, atk as f64 * 0.5, atk as f64 * 0.85, (r + U.min(walk())) as f64, (r + walk()) as f64] { // 12-02: 사거리 +1칸·+2칸(걸어서 닿는 자리)도 — 단 walk_after 를 넘지 않게(0 이면 사거리 안 자리만)
             if fleeing_faster && rr > atk as f64 { continue; } // 평타가 닿는 자리만
             let (cx, cy) = ((st[j].x as f64 + a.cos() * rr) as i64, (st[j].y as f64 + a.sin() * rr) as i64);
-            if cx < U || cy < U || cx > 960000 - U || cy > 960000 - U { continue; }
+            if !eng.gmap.in_inset(cx, cy, U) { continue; }
             let land = P { x: cx, y: cy, ..st[i] };
             let mv = dist(&st[i], &land);
             if mv < un(cf.in_min_move) || mv > fl() { continue; }
-            if !walkable(&eng.gmap, cx, cy) { walled = true; continue; }
+            if !eng.gmap.walkable(cx, cy) { walled = true; continue; }
             if towr.iter().any(|&(wx, wy, wr)| (((cx - wx) as f64).hypot((cy - wy) as f64) as i64) <= wr) { continue; }
             let threats = (0..n).filter(|&e| e != j && st[e].team != st[i].team && st[e].alive && dist(&st[e], &land) <= ethr[e]).count();
             if threats as i64 >= cf.in_max_threats { continue; }
@@ -871,7 +863,7 @@ unsafe fn tp_dest(eng: &Eng, sm: &Sim, st: &[P], i: usize, tp: &Tp) -> (i64, i64
 fn land_pt(eng: &Eng, i: usize, tx: i64, ty: i64) -> (i64, i64) {
     let (hx, hy) = eng.home[i]; let (dx, dy) = ((hx - tx) as f64, (hy - ty) as f64); let l = dx.hypot(dy); let b = un(crate::spcfg::c().tp_land_back) as f64;
     let (lx, ly) = if l > b { (tx + (dx / l * b) as i64, ty + (dy / l * b) as i64) } else { (tx, ty) };
-    if walkable(&eng.gmap, lx, ly) { (lx, ly) } else { (tx, ty) }
+    if eng.gmap.walkable(lx, ly) { (lx, ly) } else { (tx, ty) }
 }
 /// 12-10 와드 텔레포트(유저 「싸움 합류 때 · 아군 착지점과 와드 중 싸움에 더 가까운 쪽」): 싸움 자리(cx, cy)에서 near 안 우리 팀 와드 중
 ///   채널 동안 남아 있고 · 걸을 수 있는 칸이고 · 지금 착지 검사(보이는 적 ≥ 우리 + cancel_if_enemies_exceed_allies_by · 적 포탑 사거리)를 통과하며 ·
@@ -882,7 +874,7 @@ unsafe fn ward_pick(eng: &Eng, sm: &Sim, st: &[P], i: usize, a: usize, cx: i64, 
     let ch = tk(cf.tp_channel_s, eng.tps).max(1);
     let (ax, ay) = land_pt(eng, i, st[a].x, st[a].y); let da = sq(ax - cx) + sq(ay - cy);
     let scan = un(cf.tp_land_scan);
-    eng.wards.iter().filter(|w| { let d = sq(w.x - cx) + sq(w.y - cy); w.team == st[i].team && w.until > t + ch && d <= near * near && d < da && walkable(&eng.gmap, w.x, w.y) })
+    eng.wards.iter().filter(|w| { let d = sq(w.x - cx) + sq(w.y - cy); w.team == st[i].team && w.until > t + ch && d <= near * near && d < da && eng.gmap.walkable(w.x, w.y) })
         .filter(|w| { let land = P { x: w.x, y: w.y, ..st[i] }; let in_tower = eng.tw.iter().any(|tw| tw.team != st[i].team && dist(&land, tw) <= slot_reach(tw, 0, &st[i]).unwrap_or(0) + un(cf.in_tower_margin));
             !in_tower && (vis_foes(sm, st, i, w.x, w.y, scan) as i64) < allies_at(st, i, w.x, w.y, scan) as i64 + 1 + cf.tp_land_enemy_plus })
         .min_by_key(|w| (sq(w.x - cx) + sq(w.y - cy), w.x, w.y)).map(|w| (w.x, w.y))
