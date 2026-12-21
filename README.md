@@ -34,6 +34,7 @@ Shared code: [`common`](common) (log folder helper) and [`ui_kit`](ui_kit) (UI h
 
 - Cannon Minions (also on the Workshop: [3851174295](https://steamcommunity.com/sharedfiles/filedetails/?id=3851174295)).
 - Transfer & Salary Rework (new; includes and replaces Transfer & Salary Fix - do not enable both). On the Workshop it took over the former Transfer & Salary Fix item: [3846486155](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486155).
+- In-Game Battle Lab: test champions and skills inside the game, with its own graphics (also on the Workshop: [3860431460](https://steamcommunity.com/sharedfiles/filedetails/?id=3860431460)). The standalone version is `tfm2_battle_lab`.
 
 ## Install
 
