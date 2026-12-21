@@ -6,6 +6,7 @@ pub struct Category {
     pub name: &'static str,
     pub ids: &'static [&'static str],
 }
+// liner_roam_self_hp·liner_roam_call_chance 는 뺐다(2026-10-29, tactics::RETIRED). ⚠ 표 안의 주석은 gen_extras 가 다시 쓰면서 지우니 여기 둔다.
 pub const CATEGORIES: &[Category] = &[
     Category { name: "전투·생존", ids: &[
         "combat_retreat_hp",
@@ -54,7 +55,6 @@ pub const CATEGORIES: &[Category] = &[
         "gank_abort_hp",
         "gank_abort_tower",
         "gank_call_accept_hp",
-        // liner_roam_self_hp·liner_roam_call_chance 는 뺐다(2026-10-29, tactics::RETIRED)
         "liner_roam_lane_healthy_hp",
         "shared_battle_role_markers",
         "gank_reevaluate_seconds",
@@ -70,6 +70,7 @@ pub const CATEGORIES: &[Category] = &[
         "nexus_finish_start_range",
         "weak_team_finish_caution",
         "recall_channel_guard",
+        "siege_recall_hp",
     ] },
     Category { name: "기지 방어", ids: &[
         "base_defense_min_enemies",
@@ -186,6 +187,7 @@ pub fn player_visible(id: &str, col: usize) -> bool {
         "pre_gank_enemy_check_range" => return 31 & (1 << col) != 0,
         "lane_pressure_wait_radius" => return 31 & (1 << col) != 0,
         "recall_channel_guard" => return 31 & (1 << col) != 0,
+        "siege_recall_hp" => return 31 & (1 << col) != 0,
         _ => {}
     }
     // END EXTRA VISIBILITY
@@ -217,9 +219,9 @@ mod tests {
             }
             assert_eq!(tactic_at(tab, ids.len()), None);
         }
-        // 분류표 65(59 + 0.7.2 신설 4종 + 0.8.0b 신설 2종) − 이번 버전 미지원 2(0.8.0: enemy_base_allies_radius · lane_opportunity_enemy_limit) = 63
-        assert_eq!(CATEGORIES.iter().map(|c| c.ids.len()).sum::<usize>(), 65);
-        assert_eq!(seen.iter().filter(|x| **x).count(), 63);
+        // 분류표 66(59 + 0.7.2 신설 4종 + 0.8.0b 신설 2종 + 0.8.0 신설 E007) − 이번 버전 미지원 2(0.8.0: enemy_base_allies_radius · lane_opportunity_enemy_limit) = 64
+        assert_eq!(CATEGORIES.iter().map(|c| c.ids.len()).sum::<usize>(), 66);
+        assert_eq!(seen.iter().filter(|x| **x).count(), 64);
         for id in ["enemy_base_allies_radius", "lane_opportunity_enemy_limit"] {
             assert!(!shown(id) && !seen[tactics::index_of(id).unwrap()], "미지원 전술이 탭에 보임: {id}");
         }
@@ -232,7 +234,7 @@ mod tests {
         for id in ["gank_call_rng", "support_roam_adc_min_hp", "defense_leave_hp"] {
             assert!(!seen[tactics::index_of(id).unwrap()]);
         }
-        assert_eq!(tactics::N, 106);
+        assert_eq!(tactics::N, 107);
         assert_eq!(tactic_at(CATEGORIES.len(), 0), None);
     }
 }

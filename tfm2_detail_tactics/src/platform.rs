@@ -63,6 +63,7 @@ extern "system" {
     fn OpenThread(access: u32, inherit: i32, id: u32) -> Handle;
     fn GetProcessIdOfThread(thread: Handle) -> u32;
     fn GetThreadId(thread: Handle) -> u32;
+    fn WaitForSingleObject(handle: Handle, millis: u32) -> u32;
     fn SuspendThread(thread: Handle) -> u32;
     fn ResumeThread(thread: Handle) -> u32;
     fn GetThreadContext(thread: Handle, context: *mut Context) -> i32;
@@ -384,11 +385,15 @@ extern "system" {
 }
 const STATUS_NO_MORE_ENTRIES: i32 = 0x8000_001Au32 as i32;
 const THREAD_QUERY_LIMITED_INFORMATION: u32 = 0x0800;
+const SYNCHRONIZE: u32 = 0x0010_0000;
 
 /// 이 프로세스의 스레드 id 목록(정렬). ★2026-12-10: 사이트마다 3번 부르는데, Toolhelp 스냅샷은 **시스템 전체** 스레드
 ///   (실측 8,176개 · 1회 약 60ms)를 찍어 231곳 × 3회 ≈ 40초 동안 게임 메인 스레드를 잡았다(시작 중 「응답 없음」).
 ///   `NtGetNextThread` 는 이 프로세스 스레드만 차례로 연다(수십 개 · 수 µs). 실패하면(차단·미지원) 예전 Toolhelp 로 대신한다.
 ///   정지 중에도 불린다 — 재할당 없음(호출자가 용량 확보) 규칙은 그대로.
+/// ★2026-12-21(v0.3.5): `NtGetNextThread` 는 Toolhelp 와 달리 **이미 끝났지만 누가 핸들을 쥐고 있는 스레드**도 돌려준다.
+///   그런 스레드는 `SuspendThread` 가 늘 실패해 16번 재시도 뒤 모든 전술이 「원본 유지」가 됐다(1호기 실측: 16개 중 1개).
+///   끝난 스레드는 신호 상태이므로 목록에서 뺀다. 코드를 실행하지 않으니 RIP 검사 대상도 아니다.
 fn thread_ids(out: &mut Vec<u32>) -> Result<(), &'static str> {
     match thread_ids_own(out) { Ok(()) => Ok(()), Err(_) => thread_ids_toolhelp(out) }
 }
@@ -398,10 +403,11 @@ fn thread_ids_own(out: &mut Vec<u32>) -> Result<(), &'static str> {
     let mut current = OwnedHandle(std::ptr::null_mut());
     loop {
         let mut next: Handle = std::ptr::null_mut();
-        let status = unsafe { NtGetNextThread(process, current.0, THREAD_QUERY_LIMITED_INFORMATION, 0, 0, &mut next) };
+        let status = unsafe { NtGetNextThread(process, current.0, THREAD_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, 0, &mut next) };
         if status == STATUS_NO_MORE_ENTRIES { break; }
         if status < 0 || next.is_null() { return Err("NtGetNextThread failed"); }
         current = OwnedHandle(next); // 앞 handle 은 여기서 닫힌다
+        if unsafe { WaitForSingleObject(current.0, 0) } == 0 { continue; } // 끝난 스레드
         let id = unsafe { GetThreadId(current.0) };
         if id == 0 { return Err("GetThreadId failed"); }
         if out.len() == out.capacity() { return Err("thread list exceeds fixed capacity"); }
@@ -588,6 +594,19 @@ mod tests {
         stop.store(true, Ordering::Relaxed); worker.join().unwrap();
     }
 
+    #[test]
+    fn exited_thread_with_open_handle_does_not_block_the_barrier() {
+        use std::os::windows::io::AsRawHandle;
+        let ended = std::thread::spawn(|| ()); // JoinHandle 을 쥔 채로 끝나기를 기다린다
+        assert_eq!(unsafe { WaitForSingleObject(ended.as_raw_handle() as Handle, 5000) }, 0);
+        let id = unsafe { GetThreadId(ended.as_raw_handle() as Handle) };
+        let mut ids = Vec::with_capacity(MAX_THREADS);
+        thread_ids_own(&mut ids).unwrap();
+        assert!(!ids.contains(&id));
+        assert!(ids.contains(&unsafe { GetCurrentThreadId() }));
+        SuspendedThreads::acquire(0x10000, 1).unwrap().resume_all().unwrap();
+        drop(ended);
+    }
     #[test]
     fn startup_thread_churn_recovers_with_fresh_matching_snapshots() {
         let mut a = Vec::with_capacity(MAX_THREADS);

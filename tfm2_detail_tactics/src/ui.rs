@@ -221,7 +221,7 @@ pub fn leave(){let mut e=EDIT.lock().unwrap_or_else(|e|e.into_inner());close_dro
             assert!(e.select(row,col,1));
             assert_eq!(cell_level(&e,t,col),Some(1));
         }
-        assert_eq!(total,63);assert_eq!(CATEGORIES.len(),8); // 59 + 0.7.2 신설 4종 + 0.8.0b 신설 2종 = 65 − 0.8.0 미지원 2(탭에서 숨김)
+        assert_eq!(total,64);assert_eq!(CATEGORIES.len(),8); // 59 + 0.7.2 신설 4종 + 0.8.0b 신설 2종 = 65 − 0.8.0 미지원 2(탭에서 숨김)
         let src=source();assert_eq!(src.matches(":scroll_view").count(),8);
         for tab in 0..CATEGORIES.len(){assert!(src.contains(&format!("height:{}px",presentation::tab_ids(tab).len()*76)));assert!(src.contains(&format!("#page{tab}:scroll_view")));}
     }
