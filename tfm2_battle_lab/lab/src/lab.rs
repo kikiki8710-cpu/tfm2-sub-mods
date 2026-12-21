@@ -189,6 +189,8 @@ macro_rules! slot { ($s:expr, $o:expr, $t:ty) => { std::mem::transmute::<usize, 
 impl Sim {
     pub unsafe fn new(base: usize, world: usize, wvt: usize) -> Self { Sim { base, fat: [world, wvt, 0, 0], ctx: [0; 8] } }
     fn st(&self) -> *const u8 { self.fat.as_ptr() as *const u8 }
+    /// World 포인터(12-10 와드 엔진 · 시야판 직접 쓰기)
+    pub fn world(&self) -> usize { self.fat[0] }
     fn stm(&self) -> *mut u8 { self.fat.as_ptr() as *mut u8 }
     pub unsafe fn tick(&self) -> usize { slot!(self, 8, unsafe extern "C" fn(*const u8) -> usize)(self.st()) }
     pub unsafe fn players(&self) -> Vec<u64> { let n = slot!(self, 192, unsafe extern "C" fn(*const u8) -> usize)(self.st()); let f = slot!(self, 200, unsafe extern "C" fn(*const u8, usize) -> u64); (0..n).map(|i| f(self.st(), i)).collect() }
@@ -236,6 +238,9 @@ impl Sim {
     pub unsafe fn team_of(&self, h: u64) -> u64 { self.pget(248, h) }
     pub unsafe fn alive(&self, e: u64) -> bool { e != 0 && self.ent_bool(104, e) }
     pub unsafe fn sp_heal(&self, caster: u64, target: u64, amt: usize) { slot!(self, 312, unsafe extern "C" fn(*mut u8, usize, usize, usize))(self.stm(), caster as usize - 1, target as usize - 1, amt) }
+    /// 12-10 스킬 금지 CC(CcKindV1 4 BlockSkill · 텔레포트 채널 중) = 시뮬 vtable apply_cc(+328)
+    pub unsafe fn sp_block_attack(&self, e: u64, ticks: u64) { if e > 0 { let cc = CcV1 { kind: 3, tick: ticks, dx: 0, dy: 0, speed: 0, target: 0, name_buf: [0; 64], name_len: 0 }; slot!(self, 328, unsafe extern "C" fn(*mut u8, usize, *const CcV1))(self.stm(), e as usize - 1, &cc) } }
+    pub unsafe fn sp_block_skill(&self, e: u64, ticks: u64) { if e > 0 { let cc = CcV1 { kind: 4, tick: ticks, dx: 0, dy: 0, speed: 0, target: 0, name_buf: [0; 64], name_len: 0 }; slot!(self, 328, unsafe extern "C" fn(*mut u8, usize, *const CcV1))(self.stm(), e as usize - 1, &cc) } }
     pub unsafe fn sp_buff(&self, e: u64, b: &crate::spells::BuffV1) { slot!(self, 320, unsafe extern "C" fn(*mut u8, usize, *const crate::spells::BuffV1))(self.stm(), e as usize - 1, b) }
     pub unsafe fn sp_pos(&self, e: u64, x: u64, y: u64) -> bool { slot!(self, 440, unsafe extern "C" fn(*mut u8, u64, u64, u64) -> bool)(self.stm(), e, x, y) }
     pub unsafe fn sp_clearcc(&self, e: u64) -> usize { slot!(self, 568, unsafe extern "C" fn(*mut u8, u64) -> usize)(self.stm(), e) }
@@ -375,11 +380,34 @@ unsafe fn dump_rec(out: &mut String, tick: usize, r: usize) {
     }
     out.push_str("]}\n");
 }
+/// 게임이 시작할 때 적는 자기 버전(OnceLock<GameVersionV1> 0x5fd3a58: +0 상태 0=완료 · +4 major · +8 minor · +0xc patch).
+/// 계산기는 게임 시작 코드를 안 돌려서 비어 있고, 그러면 HostApi 의 game_version 이 0.0.0 이 된다(HostApi 생성 0x3b73e10) →
+/// 버전을 보는 모드(Turret Plating)가 스스로 멈춘다. HostApi 는 첫 모드 로드 때 한 번 만들어지므로 그 전에 채운다. 게임 버전이 바뀌면 GAME_VER 도.
+const GAME_VER_CELL: usize = 0x5fd3a58; // 0.8.0
+const GAME_VER: [u32; 3] = [0, 8, 0];
+unsafe fn set_game_version(base: usize) {
+    let p = (base + GAME_VER_CELL) as *mut u32;
+    if p.read_volatile() == 0 { return; }
+    for (i, v) in GAME_VER.iter().enumerate() { p.add(1 + i).write_volatile(*v); }
+    std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+    p.write_volatile(0);
+}
+/// 게임 로더 오류 번호(0x3bf0b90 의 문구 그대로 옮김)
+fn load_err(code: u64) -> &'static str {
+    match code {
+        0x8000000000000006 => "모드의 시작 함수가 초기화에 실패함 / the mod's entry function returned null (its init failed or panicked)",
+        0x8000000000000008 => "필요한 API 단계 표시가 없음 / tfm2_mod_required_abi_level export is missing",
+        0x8000000000000009 => "이 게임이 지원하지 않는 API 단계 / required ABI level is not supported by this game",
+        0x800000000000000a => "모드 정보 형식이 잘못됨 / malformed mod export",
+        _ => "알 수 없음 / unknown",
+    }
+}
 /// stable dll 로더(0x34a6080)를 그대로 부른다: out 0xb8 {mod_id String@0, champions Vec@0x18, items@0x30, …}. out[0]==-2 구식, -1 오류(+8 코드).
 unsafe fn load_mods(base: usize, db: usize) -> Vec<crate::modhost::Ext> {
     let mut exts = vec![];
     let dlls = crate::MOD_DLLS.lock().unwrap().clone();
     if dlls.is_empty() { return exts; }
+    set_game_version(base);
     let loader: unsafe extern "win64" fn(usize, *const usize, usize, usize, usize) -> usize = std::mem::transmute(base + 0x3bf0b90);
     for (path, h) in &dlls {
         let out = za(0xc0);
@@ -387,7 +415,7 @@ unsafe fn load_mods(base: usize, db: usize) -> Vec<crate::modhost::Ext> {
         loader(out, &hm, 0, 0, 0);
         let tag: i64 = rd(out);
         if tag == -2 { println!("LAB 모드 {path}: 구식(stable 아님)"); continue; }
-        if tag == -1 { println!("LAB 모드 {path}: 오류 코드 0x{:x}", rd::<u64>(out + 8)); continue; }
+        if tag == -1 { let c: u64 = rd(out + 8); println!("LAB 모드 {path}: 오류 코드 0x{c:x} — {}", load_err(c)); continue; }
         println!("LAB 모드 {path}: id={:?} champions={} items={} native_effect={} native_passive={} level={} map={} hook={}", rstr(out), rd::<usize>(out + 0x28), rd::<usize>(out + 0x40), rd::<usize>(out + 0x78), rd::<usize>(out + 0x80), rd::<u32>(out + 0xb0), rd::<u8>(out + 0xb4), rd::<u8>(out + 0xb5));
         let nm = rstr(out);
         if std::env::var("LAB_EXTDBG").is_ok() { for (lab, o) in [("server", 0x88usize), ("client", 0x98)] { let p: usize = rd(out + o); let rw = |x: usize| crate::read_word(x).unwrap_or(0); println!("LAB EXT {lab} arc={p:x} vt=+0x{:x} words={}", rd::<usize>(out + o + 8).wrapping_sub(base), (0..8).map(|k| format!("{:x}", rw(p + k * 8))).collect::<Vec<_>>().join(" ")); let q = rw(p + 0x10); println!("     *0x10: {}", (0..6).map(|k| format!("{:x}", rw(q + k * 8))).collect::<Vec<_>>().join(" ")); let q2 = rw(p + 0x18); println!("     *0x18: {}", (0..9).map(|k| format!("{:x}", rw(q2 + k * 8))).collect::<Vec<_>>().join(" ")); } }
@@ -544,6 +572,8 @@ pub unsafe fn run(base: usize, db: usize, head: usize, path: &str) -> bool {
     eng.champs = champions.clone();
     if eng.gmap.len() == 900 { println!("LAB 막힘 지도 {} 칸(LAB_MAP)", eng.gmap.iter().filter(|&&x| x == 1).count()); }
     if eng.on { crate::probe::SPELLS.store(1, std::sync::atomic::Ordering::Relaxed); eng.setup(&sm, &ps, &mut out); println!("LAB 소환사 주문 엔진 켬"); }
+    let mut weng = crate::wards::Eng::new(ps.len(), crate::probe::TPS.load(std::sync::atomic::Ordering::Relaxed));
+    if weng.on { println!("LAB 와드 엔진 켬"); }
     let mut ents: Vec<u64> = vec![0; ps.len()];
     let _ = write!(out, "{{\"t\":\"head\",\"seed\":{},\"players\":[", rd::<u64>(mrd + 0x350));
     for (i, h) in ps.iter().enumerate() { let t = sm.pget(248, *h); let _ = write!(out, "{}{{\"i\":{i},\"team\":{t},\"champ\":\"{}\"}}", if i > 0 { "," } else { "" }, esc(champions.get(i).map_or("", String::as_str))); }
@@ -611,15 +641,18 @@ pub unsafe fn run(base: usize, db: usize, head: usize, path: &str) -> bool {
         for (i, h) in ps.iter().enumerate() { crate::ai::PTRS[i & 15].store(sm.player_mut(*h), std::sync::atomic::Ordering::Relaxed); }
         if probe_on {
             crate::probe::TICK.store(ticks, std::sync::atomic::Ordering::Relaxed);
+            crate::probe::sample_plans(ticks); // 12-10 와드: 선수별 큰 플랜 태그 시간(0xfa8780 을 걸었을 때만 채워짐)
             let mx = |i: usize| -> usize { if ents.get(i).copied().unwrap_or(0) == 0 { 0 } else { sm.hp(ents[i]).map_or(0, |x| x.1) } };
             for (i, w) in crate::probe::take_pending(&mx) {
                 let r = sm.cmd(&w, &ps);
                 let _ = writeln!(out, "{{\"t\":\"act\",\"tick\":{ticks},\"i\":{i},\"cmd\":\"{}\",\"r\":\"{r}\"}}", w.join(" "));
             }
             let tq = crate::spells::tsc();
+            eng.wards = weng.points(); // 12-10 와드 텔레포트: 앞 틱까지의 와드(게임 모드도 같은 순서 · 모드 순서에 따라 같은 틱일 수도)
             crate::spells::tick(&mut eng, &sm, &ps, ticks, &mut out);
             crate::spells::pf(8, tq);
         }
+        crate::wards::tick(&mut weng, &sm, &ps, ticks, &mut out); // 12-10 와드(시야판 쓰기 · step 전)
         let tq = crate::spells::tsc();
         let Some(frame) = g.step(1) else { ended = true; break; };
         let tq = crate::spells::pf(10, tq);
@@ -745,6 +778,7 @@ pub unsafe fn run(base: usize, db: usize, head: usize, path: &str) -> bool {
         let _ = write!(out, "}},\"stat\":{}}}", sm.stats_json(*h, ""));
     }
     out.push_str("]}\n");
+    crate::wards::summary(&weng, &mut out);
     if probe_on { crate::probe::dump(&mut out); }
     { let m = crate::probe::MAPPTR.load(std::sync::atomic::Ordering::Relaxed); if m != 0 {
         let gd: Vec<String> = (0..900).map(|c| match crate::read_word(m + 0x78 + c * 8) { None => "-1".into(), Some(v) => ((v != 0) as u8).to_string() }).collect();
@@ -797,3 +831,8 @@ pub unsafe fn run(base: usize, db: usize, head: usize, path: &str) -> bool {
     println!("LAB OK 틱 {ticks} · 선수킬합 {}:{} · 승자 {} · 출력 {}", pk.0, pk.1, match (ended, winner_code(&sm, &g, base)) { (false, _) => "미종료", (_, 1) => "블루", (_, 0) => "레드", _ => "모름" }, s.out);
     true
 }
+
+/// 12-10 SDK CcV1 거울(mod-api-stable values.rs · repr(C) · BUFF_NAME_CAP 64) — sp_block_skill 용
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CcV1 { pub kind: u32, pub tick: u64, pub dx: i64, pub dy: i64, pub speed: u64, pub target: usize, pub name_buf: [u8; 64], pub name_len: usize }
