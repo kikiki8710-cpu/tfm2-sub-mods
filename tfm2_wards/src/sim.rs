@@ -32,6 +32,8 @@ impl Sim {
     /// 개체 종류(1 미니언 · 2 정글 · 3 에픽 · 4 세르펜 · 5 포탑 · 6 넥서스 · 99 모름)
     pub fn kind(&self, e: u64) -> u32 { if e == 0 { return 99; } self.s().get_entity(e as usize - 1).and_then(|x| x.kind()).map_or(99, |k| k.code() as u32) }
     pub fn entities(&self) -> Vec<u64> { let s = self.s(); (0..s.entity_count().min(4096)).filter_map(|k| s.entity_at(k)).map(|x| x.id()).filter(|&id| id != usize::MAX).map(|id| id as u64 + 1).collect() }
+    /// 데스매치인가 = 포탑도 넥서스도 없는 경기(일반·단일 라인은 시작부터 있다). 선수 개체가 생긴 뒤(setup)에 부를 것.
+    pub fn no_structures(&self) -> bool { !self.entities().iter().any(|&e| matches!(self.kind(e), 5 | 6)) }
     /// 이펙트를 좌표에(게임 view effect · 이름은 setting/ward_view 에 등록)
     /// `ticks` = LoopAnimation 이펙트가 떠 있을 틱 수(0 이면 게임이 만들지 않음)
     pub fn fx_at(&self, name: &str, caster_e: u64, x: u64, y: u64, ticks: u64) -> bool {

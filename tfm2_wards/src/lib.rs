@@ -63,7 +63,7 @@ fn init(host: &StableHost) -> StableMod {
         if p.exists() { let _ = std::fs::rename(&p, out.join("tfm2_wards.prev.log")); }
         let _ = LOG.set(p);
     }
-    log("시작: 와드 v0.2.5 (다른 모드용 수동 와드 API · rundll32 에선 쉼 ·경기마다 와드 엔진 + 화면 안개 + 맵 동적 인식·개체 시야 OR + 선수가 서 본 자리에만 와드 + 협곡 세밀 안개 = 협곡 시야원으로 넣어 부시·벽 가림 · 반지름 = 롤 와드 900 ÷ 롤 맵 크기 비율 · 화면·AI 같은 반지름)");
+    log("시작: 와드 v0.2.6 (데스매치에선 쉼 · 다른 모드용 수동 와드 API · rundll32 에선 쉼 ·경기마다 와드 엔진 + 화면 안개 + 맵 동적 인식·개체 시야 OR + 선수가 서 본 자리에만 와드 + 협곡 세밀 안개 = 협곡 시야원으로 넣어 부시·벽 가림 · 반지름 = 롤 와드 900 ÷ 롤 맵 크기 비율 · 화면·AI 같은 반지름)");
     log(&fog::install());
     log(&visor::read_grid());
     log(&visor::install());

@@ -235,6 +235,9 @@ impl Eng {
         let w = sm.world();
         if w == 0 { let _ = writeln!(out, "{{\"t\":\"wardfail\",\"why\":\"world 포인터 없음\"}}"); return false; }
         if ps.iter().any(|h| sm.ent(*h) == 0) { return false; }
+        // v0.2.6 (12-21 외부 제보 「데스매치에서 크래시」): 데스매치는 게임이 모든 개체를 보이게 하는 모드라 와드가 할 일이 없다
+        //   → 이 경기는 엔진을 끈다(시야판 쓰기·개체 시야 OR·그림·다른 모드용 API 전부 안 함)
+        if sm.no_structures() { let _ = writeln!(out, "{{\"t\":\"wardskip\",\"why\":\"deathmatch\"}}"); return false; }
         // 캐시 읽기(정적 · 맵 생성 때 1회 만들어진 것) — 모양이 이상하면 오프셋이 다른 버전으로 보고 끈다
         let mut cache = vec![vec![]; 900];
         for c in 0..900 {

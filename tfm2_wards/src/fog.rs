@@ -13,6 +13,8 @@ use std::sync::Mutex;
 const RVA_FOG_GRID: usize = 0x3540d00;
 const PROLOGUE: [u8; 17] = [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0xb8, 0x38, 0x3b, 0x01, 0x00];
 const GV_PLAYED: usize = 0x2E8;
+/// 화면 경기의 게임 모드 u8(0 일반 · 1 단일 라인 · 2 데스매치) — RE\2026-12-10_경기화면-안개-렌더.md(정식 0.8.0)
+const GV_MODE: usize = 0x158;
 
 /// 화면에 보이는 경기(시뮬 출처 2 화면 재생 · 3 관전 · 4 다시보기)의 와드 이력
 /// life = 와드 수명(틱) · killed = 화면 그림을 이미 끈 이력 번호(수명 전에 사라진 와드)
@@ -41,6 +43,8 @@ unsafe extern "win64" fn detour(out: usize, view: usize, assets: usize, camera: 
     let o = ORIG.load(Relaxed);
     let f: GridFn = std::mem::transmute(o);
     let r = f(out, view, assets, camera);
+    // v0.2.6 데스매치 화면이면 아무것도 안 한다 — VIEW 엔 앞서 본 일반 경기의 와드 이력이 남아 있을 수 있다
+    if crate::mem::byte(view + GV_MODE) == Some(2) { PLAYED_NOW.store(usize::MAX, Relaxed); return r; }
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { kill_early(view); add_wards(out, view, (camera & 0xff) as u8) }));
     r
 }

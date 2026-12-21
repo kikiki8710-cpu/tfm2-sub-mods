@@ -57,5 +57,6 @@ All wards standing now: `[team (0 blue / 1 red), x, y, expire_tick (-1 = never)]
 
 - **Vision views.** On-screen ward fog follows the active game vision view (all, blue, or red).
 - **Simulation thread changes.** The wards engine remains on the thread where the match started. Calls from a different thread return `-1`.
+- **Deathmatch.** Wards are off in deathmatch matches (everything is already visible there). `points_v1` returns `0` and every other call returns `-1` for the whole match.
 - **DLL probes.** When loaded by `rundll32`, the mod returns an empty descriptor and skips match hooks and log setup.
 - **Versioning.** Arguments or meanings will never change under the same name. A change gets a new `_v2` export, and `_v1` stays.
