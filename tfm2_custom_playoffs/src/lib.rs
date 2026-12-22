@@ -1,10 +1,12 @@
 #[macro_use]
 mod lang;
 mod bracket;
+mod calendar;
 mod format;
 mod native;
 mod presets;
 mod season;
+mod stock;
 mod tournament;
 mod ui;
 
@@ -19,6 +21,7 @@ use std::sync::{Arc, Mutex};
 const MOD_ID: &str = "tfm2_custom_playoffs";
 const COMMAND: &str = "apply_custom_playoffs";
 const LIST_COMMAND: &str = "list_custom_playoff_leagues";
+const PREVIEW_COMMAND: &str = "preview_custom_playoff_schedule";
 /// ★v0.2.6 순위 화면 대진표 새로 고침(진행 콜백은 시간이 흘러야 도니, 화면을 열 때·보는 동안 클라이언트가 요청)
 pub(crate) const BRACKET_COMMAND: &str = "refresh_custom_playoff_brackets";
 
@@ -45,6 +48,8 @@ struct Competition {
     saved: Option<SavedFormat>,
     timing: Timing,
     berths: Option<tournament::Berths>,
+    /// ★v0.2.21 게임 기본 방식(모드 규칙이 없을 때 편집기 첫 화면 · stock.rs). 못 읽으면 None = 모드 기본값.
+    stock: Option<format::Format>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -167,6 +172,12 @@ fn catalog(ctx: &StableServerCtx<'_>, player_team: Option<usize>) -> Vec<Competi
                 Target::Cup(id) => tournament::berths(ctx, id),
                 Target::League(_) => None,
             };
+            // 규칙이 있으면 편집기는 그 규칙을 띄우므로 게임 기본 방식은 규칙이 없을 때만 읽는다
+            let stock = match (saved.is_none(), target, latest) {
+                (true, Target::League(_), Some(competition)) => stock::league(ctx, competition),
+                (true, Target::Cup(id), _) => stock::cup(ctx, id),
+                _ => None,
+            };
             entries.push(Competition {
                 target,
                 name,
@@ -174,6 +185,7 @@ fn catalog(ctx: &StableServerCtx<'_>, player_team: Option<usize>) -> Vec<Competi
                 saved,
                 timing,
                 berths,
+                stock,
             });
         }
     }
@@ -194,6 +206,7 @@ fn catalog(ctx: &StableServerCtx<'_>, player_team: Option<usize>) -> Vec<Competi
     entries
 }
 
+#[derive(Clone)]
 struct Request {
     nonce: u64,
     target: Target,
@@ -203,12 +216,15 @@ struct Request {
     free: bool,
     /// ★v0.2.12(12-08) 「모든 리그에 적용」: 목록의 국내 리그 전부에 같은 형식을 적용(유저 요청 · 디스코드 seaway 제보 계기)
     all_leagues: bool,
+    schedule: calendar::Choice,
 }
 
 #[derive(Default)]
 struct Bridge {
     serial: u64,
     pending: Option<Request>,
+    preview_request: Option<Request>,
+    preview_reply: Option<(u64, Result<season::Preview, String>)>,
     reply: Option<(Target, Result<String, String>)>,
     /// ★v0.2.12 일괄 적용 결과(리그 id별) — 이름은 클라이언트가 번역된 목록으로 붙인다
     batch: Option<Vec<(usize, Result<String, String>)>>,
@@ -270,7 +286,8 @@ impl StableServerExtension for Server {
                 .or_else(|| cmd.sender_player_id.and_then(|id| ctx.player_team_id(id)))
         };
         if cmd.command == BRACKET_COMMAND {
-            let brackets = season::bracket_views(ctx);
+            let selected = std::str::from_utf8(cmd.payload).ok().and_then(|s| s.trim().parse().ok());
+            let brackets = season::bracket_views(ctx, selected);
             self.0.lock().unwrap_or_else(|error| error.into_inner()).brackets = brackets;
             return CommandResultV1::Handled;
         }
@@ -282,13 +299,25 @@ impl StableServerExtension for Server {
                 .catalog = Some(roster);
             return CommandResultV1::Handled;
         }
-        if cmd.command != COMMAND {
+        if cmd.command != COMMAND && cmd.command != PREVIEW_COMMAND {
             return CommandResultV1::Pass;
         }
-        let team = player_team();
         let nonce: Option<u64> = std::str::from_utf8(cmd.payload)
             .ok()
             .and_then(|text| text.parse().ok());
+        if cmd.command == PREVIEW_COMMAND {
+            let request = self.0.lock().unwrap_or_else(|error| error.into_inner()).preview_request
+                .take_if(|request| Some(request.nonce) == nonce);
+            if let Some(request) = request {
+                let result = match request.target {
+                    Target::League(id) => season::preview_league(ctx, id, &request.format),
+                    Target::Cup(id) => tournament::preview(ctx, id, &request.format, request.qualifiers, request.play_in, request.free),
+                };
+                self.0.lock().unwrap_or_else(|error| error.into_inner()).preview_reply = Some((request.nonce, result));
+            }
+            return CommandResultV1::Handled;
+        }
+        let team = player_team();
         let request = {
             let mut bridge = self.0.lock().unwrap_or_else(|error| error.into_inner());
             bridge
@@ -309,7 +338,7 @@ impl StableServerExtension for Server {
                         .collect();
                     let results: Vec<_> = leagues
                         .into_iter()
-                        .map(|id| (id, season::apply(ctx, id, request.format.clone())))
+                        .map(|id| (id, season::apply(ctx, id, request.format.clone(), &request.schedule)))
                         .collect();
                     let applied = results.iter().filter(|(_, result)| result.is_ok()).count();
                     batch = Some(results);
@@ -319,14 +348,14 @@ impl StableServerExtension for Server {
                         Err(String::new())
                     }
                 }
-                Target::League(id) => season::apply(ctx, id, request.format),
+                Target::League(id) => season::apply(ctx, id, request.format, &request.schedule),
                 Target::Cup(id) => {
-                    tournament::apply(ctx, id, request.format, request.qualifiers, request.play_in, request.free)
+                    tournament::apply(ctx, id, request.format, request.qualifiers, request.play_in, request.free, &request.schedule)
                 }
             };
             let refreshed = result.is_ok().then(|| catalog(ctx, team));
             // ★v0.2.6 적용 직후에도 순위 화면 대진표가 바로 보이게(진행 콜백은 시간이 흘러야 돈다)
-            let brackets = result.is_ok().then(|| season::bracket_views(ctx));
+            let brackets = result.is_ok().then(|| season::bracket_views(ctx, None));
             let mut bridge = self.0.lock().unwrap_or_else(|error| error.into_inner());
             if refreshed.is_some() {
                 bridge.catalog = refreshed;

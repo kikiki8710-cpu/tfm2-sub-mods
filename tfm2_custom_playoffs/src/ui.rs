@@ -1,3 +1,5 @@
+mod web;
+
 use crate::format::{self, Bracket, Format, Preset, Seed, Slot};
 use crate::native::Dropdowns;
 use crate::presets::{self, Kind as PresetKind, Library};
@@ -47,6 +49,8 @@ enum Field {
     PlayInTeams,
     PlayInSeed,
     PlayInSeed2,
+    /// ★v0.2.21 4팀 진출의 진출팀 i(0부터) 본선 자리
+    PlayInSeedN(usize),
     SeedMode,
 }
 
@@ -66,10 +70,12 @@ enum Choice {
     Region(Option<usize>),
     Rank(Seed),
     /// (더블 엘리미네이션, 2팀 진출) · None = 플레이인 없음
-    PlayInMode(Option<(bool, bool)>),
+    /// (더블?, 진출 팀 수 1·2·4)
+    PlayInMode(Option<(bool, u8)>),
     PlayInTeams(Seed),
     PlayInSeed(Seed),
     PlayInSeed2(Seed),
+    PlayInSeedN(usize, Seed),
     SeedMode(bool),
 }
 
@@ -148,6 +154,10 @@ impl Draft {
                 if *second == stage.main_seed {
                     *second = if stage.main_seed > 1 { stage.main_seed - 1 } else { 2 };
                 }
+            }
+            if !stage.more_seeds.is_empty() {
+                let count = stage.advance();
+                stage.fit_exits(main, count);
             }
         }
         self.resize_qualifiers();
@@ -313,7 +323,10 @@ impl State {
             .map(|saved| (saved.format.clone(), saved.qualifiers.clone()))
             .unwrap_or_else(|| {
                 (
-                    if cup {
+                    // ★v0.2.21 규칙이 없으면 게임이 실제로 진행할 방식(stock.rs) — 못 읽었을 때만 모드 기본값(seaway 요청 12-18)
+                    if let Some(stock) = entry.stock.clone() {
+                        stock
+                    } else if cup {
                         Preset::WorldsGroups.format()
                     } else {
                         Format::Knockout {
@@ -397,6 +410,7 @@ pub struct Editor {
     handlers: Mutex<Vec<String>>,
     /// ★v0.2.6 순위 화면 대진표
     overlay: Mutex<crate::bracket::Overlay>,
+    web: Mutex<web::Editor>,
 }
 
 impl Editor {
@@ -406,6 +420,7 @@ impl Editor {
             state: Default::default(),
             handlers: Default::default(),
             overlay: Default::default(),
+            web: Default::default(),
         }
     }
 }
@@ -475,6 +490,11 @@ fn popup_source() -> String {
     ] {
         source += &label(&format!("{id}_label"), x, 179, 250, 24, 14, title);
         source += &dropdown(id, x, 206, 250, 38);
+    }
+    // ★v0.2.21 4팀 진출: 진출팀 1~4 본선 자리(위 1·2번 자리 칸 두 개를 대신하는 좁은 칸 넷)
+    source += &label("play_in_q_label", 558, 179, 517, 24, 14, crate::lang::l("진출팀 1·2·3·4가 들어갈 본선 자리", "Main-stage Slots for Qualifiers 1-4"));
+    for i in 0..4 {
+        source += &dropdown(&format!("play_in_q{i}"), 558 + i * 134, 206, 126, 38);
     }
     source += &label("seed_mode_label", 24, 179, 250, 24, 14, crate::lang::l("참가팀 선발 방식", "Entrant Selection"));
     source += &dropdown("seed_mode", 24, 206, 250, 38);
@@ -609,22 +629,38 @@ fn text(client: &mut StableClient<'_>, id: &str, value: &str) {
     node_text(client, &path(id), value);
 }
 /// 플레이인 진행 방식 목록 글자
-fn play_in_mode_caption(double: bool, two: bool) -> String {
-    match (double, two) {
-        (false, false) => crate::lang::l("싱글 엘리미네이션", "Single elimination").into(),
-        (true, false) => crate::lang::l("더블 엘리미네이션", "Double elimination").into(),
-        (false, true) => crate::lang::l("싱글 · 2팀 진출", "Single elim · top 2 advance").into(),
-        (true, true) => crate::lang::l("더블 · 2팀 진출", "Double elim · top 2 advance").into(),
+pub(crate) fn play_in_mode_caption(double: bool, advance: u8) -> String {
+    match (double, advance) {
+        (false, 1) => crate::lang::l("싱글 엘리미네이션", "Single elimination").into(),
+        (true, 1) => crate::lang::l("더블 엘리미네이션", "Double elimination").into(),
+        (false, 2) => crate::lang::l("싱글 · 2팀 진출", "Single elim · top 2 advance").into(),
+        (true, 2) => crate::lang::l("더블 · 2팀 진출", "Double elim · top 2 advance").into(),
+        (false, _) => crate::lang::l("싱글 · 4팀 진출", "Single elim · top 4 advance").into(),
+        (true, _) => crate::lang::l("더블 · 4팀 진출", "Double elim · top 4 advance").into(),
     }
 }
 
-/// 플레이인 최소 팀 수 — 2팀 진출은 결승 두 자리가 모두 앞 경기 결과여야 한다(싱글 3팀은 1번 시드가 바로 결승)
-fn play_in_minimum(double: bool, two: bool) -> Seed {
-    match (double, two) {
-        (false, false) => 2,
-        (true, _) => 3,
-        (false, true) => 4,
+/// 플레이인 진행 방식 (더블?, 진출 팀 수)
+pub(crate) fn play_in_mode(stage: &PlayIn) -> (bool, u8) {
+    (stage.bracket.title() == crate::lang::l("더블 엘리미네이션", "Double elimination"), stage.advance() as u8)
+}
+
+/// 이 팀 수로 그 진출 수를 정할 수 있는가 — 여러 팀 진출은 진출팀이 모두 경기를 이기고 올라와야 한다(PlayIn::cut)
+fn play_in_fits(teams: Seed, double: bool, advance: u8) -> bool {
+    if teams < 2 || (double && teams < 3) {
+        return false;
     }
+    if advance <= 1 {
+        return true;
+    }
+    let mut stage = PlayIn { bracket: format::seeded_bracket(teams, 5, double), main_seed: 1, second_seed: None, more_seeds: vec![] };
+    stage.set_exit_seeds(&(1..=Seed::from(advance)).collect::<Vec<_>>());
+    stage.cut().is_some()
+}
+
+/// 플레이인 최소 팀 수(싱글 3팀 2팀 진출은 1번 시드가 바로 결승이라 안 됨 → 4)
+fn play_in_minimum(double: bool, advance: u8) -> Seed {
+    (2..=MAX_PLAY_IN_TEAMS).find(|&teams| play_in_fits(teams, double, advance)).unwrap_or(MAX_PLAY_IN_TEAMS)
 }
 
 fn caption(client: &mut StableClient<'_>, id: &str, value: &str) {
@@ -642,8 +678,10 @@ fn seed_caption(state: &State, draft: &Draft, seed: Seed) -> String {
         Some(stage) => match stage.direct_index(seed) {
             Some(index) => index,
             None if stage.second_seed.is_none() => return crate::lang::l("플레이인 우승팀", "Play-in winner").into(),
-            None if seed == stage.main_seed => return crate::lang::l("플레이인 1번 진출팀", "Play-in qualifier 1").into(),
-            None => return crate::lang::l("플레이인 2번 진출팀", "Play-in qualifier 2").into(),
+            None => {
+                let n = stage.exit_seeds().iter().position(|&exit| exit == seed).map_or(1, |i| i + 1);
+                return crate::tr!("플레이인 {n}번 진출팀", "Play-in qualifier {n}");
+            }
         },
         None => usize::from(seed) - 1,
     };
@@ -814,10 +852,17 @@ fn rows(state: &State, draft: &Draft) -> Vec<Row> {
         (View::PlayIn, _) if draft.play_in.is_none() => vec![],
         _ => {
             let play_in = state.view == View::PlayIn;
+            // ★v0.2.21 4팀 진출은 안 치르는 경기가 여럿(6팀 더블이면 4줄)이라 그 줄은 아예 빼고 보인다 — 끝쪽 줄만 빠지므로 줄 번호 = 경기 번호 그대로.
+            // 2팀 진출은 예전처럼 「본선 진출 (경기 없음)」 한 줄을 남긴다.
+            let shown = match draft.play_in.as_ref() {
+                Some(stage) if play_in && stage.advance() > 2 => stage.played().len(),
+                _ => usize::MAX,
+            };
             draft
                 .bracket(play_in)
                 .matches
                 .iter()
+                .take(shown)
                 .enumerate()
                 .map(|(index, fixture)| Row {
                     // ★v0.2.15 2팀 진출이면 플레이인 결승은 치르지 않는다 — 두 자리가 곧 본선 진출팀
@@ -1006,7 +1051,10 @@ fn render(client: &mut StableClient<'_>, state: &mut State) {
             Field::PlayInMode,
             playing_in.then(|| match stage {
                 None => crate::lang::l("사용 안 함", "Off").into(),
-                Some(stage) => play_in_mode_caption(stage.bracket.title() == crate::lang::l("더블 엘리미네이션", "Double elimination"), stage.second_seed.is_some()),
+                Some(stage) => {
+                    let (double, advance) = play_in_mode(stage);
+                    play_in_mode_caption(double, advance)
+                }
             }),
         ),
         (
@@ -1020,14 +1068,14 @@ fn render(client: &mut StableClient<'_>, state: &mut State) {
             "play_in_seed",
             Field::PlayInSeed,
             stage
-                .filter(|_| playing_in)
+                .filter(|stage| playing_in && stage.more_seeds.is_empty())
                 .map(|stage| crate::tr!("본선 {}번", "Main {}", stage.main_seed)),
         ),
         (
             "play_in_seed2",
             Field::PlayInSeed2,
             stage
-                .filter(|_| playing_in)
+                .filter(|stage| playing_in && stage.more_seeds.is_empty())
                 .and_then(|stage| stage.second_seed)
                 .map(|seed| crate::tr!("본선 {}번", "Main {}", seed)),
         ),
@@ -1036,6 +1084,17 @@ fn render(client: &mut StableClient<'_>, state: &mut State) {
         visible(client, &format!("{id}_label"), value.is_some());
         if let Some(value) = value {
             fields.push((id.into(), field, value));
+        }
+    }
+    // ★v0.2.21 4팀 진출이면 좁은 칸 넷(진출팀 1~4)
+    let four = stage.filter(|stage| playing_in && !stage.more_seeds.is_empty()).map(PlayIn::exit_seeds);
+    visible(client, "play_in_q_label", four.is_some());
+    for index in 0..4 {
+        let id = format!("play_in_q{index}");
+        let seed = four.as_ref().and_then(|seeds| seeds.get(index).copied());
+        visible(client, &id, seed.is_some());
+        if let Some(seed) = seed {
+            fields.push((id, Field::PlayInSeedN(index), crate::tr!("본선 {}번", "Main {}", seed)));
         }
     }
     if playing_in {
@@ -1674,15 +1733,15 @@ fn options_for(state: &State, field: Field) -> Vec<(String, Choice)> {
                 .collect()
         }
         Field::PlayInMode => std::iter::once((crate::lang::l("사용 안 함", "Off").to_string(), None))
-            .chain([(false, false), (false, true), (true, false), (true, true)]
-                .map(|(double, two)| (play_in_mode_caption(double, two), Some((double, two)))))
+            .chain([(false, 1), (false, 2), (false, 4), (true, 1), (true, 2), (true, 4)]
+                .map(|(double, advance)| (play_in_mode_caption(double, advance), Some((double, advance)))))
             .map(|(name, mode)| (name, Choice::PlayInMode(mode)))
             .collect(),
         Field::PlayInTeams => {
             let double = draft.bracket(true).title() == crate::lang::l("더블 엘리미네이션", "Double elimination");
-            let two = draft.play_in.as_ref().is_some_and(|stage| stage.second_seed.is_some());
-            let minimum = play_in_minimum(double, two);
-            (minimum..=MAX_PLAY_IN_TEAMS)
+            let advance = draft.play_in.as_ref().map_or(1, |stage| stage.advance() as u8);
+            (2..=MAX_PLAY_IN_TEAMS)
+                .filter(|&size| play_in_fits(size, double, advance))
                 .map(|size| (crate::tr!("{size}팀", "{size} teams"), Choice::PlayInTeams(size)))
                 .collect()
         }
@@ -1691,6 +1750,9 @@ fn options_for(state: &State, field: Field) -> Vec<(String, Choice)> {
             .collect(),
         Field::PlayInSeed2 => (1..=draft.format.entrants())
             .map(|seed| (crate::tr!("본선 {seed}번", "Main {seed}"), Choice::PlayInSeed2(seed)))
+            .collect(),
+        Field::PlayInSeedN(index) => (1..=draft.format.entrants())
+            .map(|seed| (crate::tr!("본선 {seed}번", "Main {seed}"), Choice::PlayInSeedN(index, seed)))
             .collect(),
     }
 }
@@ -1866,7 +1928,7 @@ fn selected(draft: &Draft, field: Field, choice: &Choice) -> bool {
             draft
                 .play_in
                 .as_ref()
-                .map(|stage| (stage.bracket.title() == crate::lang::l("더블 엘리미네이션", "Double elimination"), stage.second_seed.is_some()))
+                .map(play_in_mode)
                 == *mode
         }
         Choice::PlayInTeams(count) => draft.bracket(true).seeds == *count,
@@ -1878,6 +1940,10 @@ fn selected(draft: &Draft, field: Field, choice: &Choice) -> bool {
             .play_in
             .as_ref()
             .is_some_and(|stage| stage.second_seed == Some(*seed)),
+        Choice::PlayInSeedN(index, seed) => draft
+            .play_in
+            .as_ref()
+            .is_some_and(|stage| stage.exit_seeds().get(*index) == Some(seed)),
         Choice::SeedMode(free) => draft.free == *free,
     }
 }
@@ -2000,22 +2066,22 @@ fn choose(state: &mut State, field: Field, choice: Choice) {
         }
         Choice::PlayInMode(mode) => {
             let main = draft.format.entrants();
-            draft.play_in = mode.map(|(double, two)| {
+            draft.play_in = mode.map(|(double, advance)| {
                 let mut teams = draft
                     .play_in
                     .as_ref()
                     .map_or(2, |stage| stage.bracket.seeds);
-                if teams < play_in_minimum(double, two) {
-                    teams = 4;
+                if !play_in_fits(teams, double, advance) {
+                    // 원래 기본 4팀(1·2팀 진출) — 4팀 진출이면 그 진출 수를 정할 수 있는 가장 작은 팀 수
+                    teams = if play_in_fits(4, double, advance) { 4 } else { play_in_minimum(double, advance) };
                 }
-                let main_seed = draft.play_in.as_ref().map_or(main, |stage| stage.main_seed);
-                // 2번 진출 자리 기본값 = 1번 자리 바로 위(없으면 아래) 자리
-                let second_seed = two.then(|| {
-                    draft.play_in.as_ref().and_then(|stage| stage.second_seed)
-                        .filter(|&seed| seed != main_seed && seed <= main)
-                        .unwrap_or(if main_seed > 1 { main_seed - 1 } else { 2 })
+                let mut stage = draft.play_in.clone().unwrap_or(PlayIn {
+                    bracket: format::seeded_bracket(teams, 5, double), main_seed: main, second_seed: None, more_seeds: vec![],
                 });
-                PlayIn { bracket: format::seeded_bracket(teams, 5, double), main_seed, second_seed }
+                stage.bracket = format::seeded_bracket(teams, 5, double);
+                // 새 진출 자리 기본값 = 앞 진출 자리 바로 위부터 빈 자리(2팀 진출 = 1번 자리 바로 위 · v0.2.15 와 같음)
+                stage.fit_exits(main, usize::from(advance));
+                stage
             });
             draft.resize_qualifiers();
             state.page = 0;
@@ -2041,6 +2107,19 @@ fn choose(state: &mut State, field: Field, choice: Choice) {
                     stage.main_seed = stage.second_seed.unwrap_or(seed);
                 }
                 stage.second_seed = Some(seed);
+            }
+        }
+        Choice::PlayInSeedN(index, seed) => {
+            if let Some(stage) = &mut draft.play_in {
+                // 다른 진출팀 자리와 겹치면 서로 바꾼다
+                let mut seeds = stage.exit_seeds();
+                if index < seeds.len() {
+                    match seeds.iter().position(|&s| s == seed) {
+                        Some(other) => seeds.swap(index, other),
+                        None => seeds[index] = seed,
+                    }
+                    stage.set_exit_seeds(&seeds);
+                }
             }
         }
         Choice::Target(_) | Choice::Current => unreachable!(),
@@ -2105,7 +2184,20 @@ fn export(format: &Format) -> Result<String, String> {
     ))
 }
 
-fn submit(state: &mut State, bridge: &Mutex<Bridge>, all_leagues: bool) {
+fn request(draft: &Draft, nonce: u64, all_leagues: bool, schedule: crate::calendar::Choice) -> Request {
+    Request {
+        nonce,
+        target: draft.target,
+        format: draft.format.clone(),
+        qualifiers: draft.qualifiers.clone(),
+        play_in: draft.play_in.clone(),
+        free: draft.free,
+        all_leagues,
+        schedule,
+    }
+}
+
+fn submit(state: &mut State, bridge: &Mutex<Bridge>, all_leagues: bool, schedule: crate::calendar::Choice, reschedule: bool) {
     let Some(draft) = &state.draft else {
         return;
     };
@@ -2116,7 +2208,7 @@ fn submit(state: &mut State, bridge: &Mutex<Bridge>, all_leagues: bool) {
     let allowed = if all_leagues {
         state.wait.is_none() && matches!(draft.target, Target::League(_))
     } else {
-        can_submit(state, draft)
+        can_submit(state, draft) || reschedule && state.wait.is_none() && timing(state, draft.target) == Timing::Current
     };
     if !allowed {
         return;
@@ -2124,15 +2216,7 @@ fn submit(state: &mut State, bridge: &Mutex<Bridge>, all_leagues: bool) {
     let mut bridge = bridge.lock().unwrap_or_else(|error| error.into_inner());
     bridge.serial = bridge.serial.wrapping_add(1);
     let nonce = bridge.serial;
-    bridge.pending = Some(Request {
-        nonce,
-        target: draft.target,
-        format: draft.format.clone(),
-        qualifiers: draft.qualifiers.clone(),
-        play_in: draft.play_in.clone(),
-        free: draft.free,
-        all_leagues,
-    });
+    bridge.pending = Some(request(draft, nonce, all_leagues, schedule));
     bridge.reply = None;
     bridge.batch = None;
     state.queued = Some(nonce);
@@ -2247,7 +2331,7 @@ fn save_library(state: &State) -> Result<(), String> {
     state.library.save(&dir)
 }
 
-fn preset_event(client: &mut StableClient<'_>, state: &mut State, action: Event, confirm: Option<Confirm>) {
+fn preset_event(client: &mut StableClient<'_>, state: &mut State, action: Event, confirm: Option<Confirm>, name: Option<&str>) {
     state.preset_status.clear();
     let items = state.library.items();
     let picked = state.preset_pick.and_then(|index| items.get(index)).cloned();
@@ -2327,7 +2411,7 @@ fn preset_event(client: &mut StableClient<'_>, state: &mut State, action: Event,
                 state.preset_status = error;
                 return;
             }
-            let typed = client.ui_text_edit_text(&path("presets.name")).unwrap_or_default();
+            let typed = name.map(str::to_owned).or_else(|| client.ui_text_edit_text(&path("presets.name"))).unwrap_or_default();
             let name = state.library.name_for(&typed);
             if state.library.has_custom(&name) && confirm != Some(Confirm::Overwrite(name.clone())) {
                 state.preset_status = crate::tr!(
@@ -2534,7 +2618,7 @@ fn event(client: &mut StableClient<'_>, state: &mut State, bridge: &Mutex<Bridge
         action,
         Event::PresetRow(_) | Event::PresetPage(_) | Event::PresetLoad | Event::PresetRemove | Event::PresetAdd | Event::PresetRestore
     ) {
-        preset_event(client, state, action, confirm);
+        preset_event(client, state, action, confirm, None);
         render(client, state);
         return;
     }
@@ -2568,10 +2652,10 @@ fn event(client: &mut StableClient<'_>, state: &mut State, bridge: &Mutex<Bridge
             state.page = 0;
         }
         Event::Page(delta) => state.page = state.page.saturating_add_signed(delta as isize),
-        Event::Apply => submit(state, bridge, false),
+        Event::Apply => submit(state, bridge, false, crate::calendar::Choice::Legacy, false),
         Event::AllLeagues => {
             if confirm == Some(Confirm::AllLeagues) {
-                submit(state, bridge, true);
+                submit(state, bridge, true, crate::calendar::Choice::Legacy, false);
             } else {
                 state.confirm = Some(Confirm::AllLeagues);
                 state.status = crate::tr!(
@@ -2688,6 +2772,7 @@ impl StableExtension for Editor {
             && client.ui_visible("pause_ui.option") == Some(true)
             && client.ui_visible(OPTIONS) == Some(true);
         if !options {
+            self.web.lock().unwrap_or_else(|error| error.into_inner()).hide(!main);
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
             if state.options_open {
                 state.visible = false;
@@ -2801,6 +2886,8 @@ impl StableExtension for Editor {
         self.register(client, format!("{ROOT}.shade"), Event::Close, &mut handlers);
         drop(handlers);
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut web = self.web.lock().unwrap_or_else(|error| error.into_inner());
+        if relang { web.invalidate(true); }
         if !state.options_open {
             state.options_open = true;
             client.send_command(LIST_COMMAND, b"list");
@@ -2813,6 +2900,7 @@ impl StableExtension for Editor {
                     .pending = None;
                 state.wait = None;
                 state.status = crate::lang::l("게임 서버에 연결할 수 없습니다.", "Cannot reach the game server.").into();
+                web.invalidate(false);
                 render(client, &mut state);
             }
         }
@@ -2828,6 +2916,7 @@ impl StableExtension for Editor {
             )
         };
         if let Some(mut catalog) = catalog {
+            web.invalidate(false);
             for entry in &mut catalog {
                 if let Some(name) = client.i18n(&entry.name).or_else(|| {
                     entry
@@ -2848,6 +2937,7 @@ impl StableExtension for Editor {
             state.wait = None;
             // ★v0.2.16(12-09) 적용 결과를 받은 이 프레임(클라 스레드)에서 일정 달력이 그리는 클라 경기 사본을 서버 값으로 덮는다
             let applied = batch.as_ref().map_or(reply.is_ok(), |batch| batch.iter().any(|(_, result)| result.is_ok()));
+            web.invalidate(applied);
             let schedule = if applied { crate::bracket::refresh_schedule(client) } else { String::new() };
             if let Some(batch) = batch {
                 finish_batch(&mut state, batch, &schedule);
@@ -2878,15 +2968,20 @@ impl StableExtension for Editor {
                 .pending = None;
             state.wait = None;
             state.status = crate::lang::l("로컬 게임 서버 응답을 받지 못했습니다.", "No response from the local game server.").into();
+            web.invalidate(false);
             render(client, &mut state);
         } else if error.is_some() && error != state.last_error {
             state.last_error = error.clone();
             if let Some(error) = error {
                 state.status = error;
+                web.invalidate(false);
                 render(client, &mut state);
             }
         }
-        if state.visible && state.wait.is_none() {
+        let shown = web.tick(client, &mut state, &self.bridge);
+        let native = state.visible && !shown;
+        if client.ui_visible(ROOT) != Some(native) { client.ui_set_visible(ROOT, native); }
+        if native && state.wait.is_none() {
             update_dropdowns(client, &mut state);
         }
         summaries(client, &state);
@@ -2966,7 +3061,7 @@ mod tests {
         choose(
             &mut state,
             Field::PlayInMode,
-            Choice::PlayInMode(Some((true, false))),
+            Choice::PlayInMode(Some((true, 1))),
         );
         choose(&mut state, Field::PlayInSeed, Choice::PlayInSeed(2));
         choose(&mut state, Field::BestOf(true, 0), Choice::BestOf(3));
@@ -3001,7 +3096,7 @@ mod tests {
             ..State::default()
         };
         // 싱글 · 2팀 진출: 팀 수가 최소 4로 올라가고 2번 자리 기본값 = 1번 자리 바로 위
-        choose(&mut state, Field::PlayInMode, Choice::PlayInMode(Some((false, true))));
+        choose(&mut state, Field::PlayInMode, Choice::PlayInMode(Some((false, 2))));
         let draft = state.draft.as_ref().unwrap();
         let stage = draft.play_in.as_ref().unwrap();
         assert_eq!((stage.bracket.seeds, stage.main_seed, stage.second_seed), (4, 8, Some(7)));
@@ -3029,11 +3124,20 @@ mod tests {
         assert_eq!(draft.play_in.as_ref().unwrap().second_seed, Some(1));
         assert!(draft.validate().is_ok());
         // 1팀 진출로 되돌리면 참가 자리 11 · 2번 자리 없음
-        choose(&mut state, Field::PlayInMode, Choice::PlayInMode(Some((false, false))));
+        choose(&mut state, Field::PlayInMode, Choice::PlayInMode(Some((false, 1))));
         let draft = state.draft.as_ref().unwrap();
         assert_eq!(draft.play_in.as_ref().unwrap().second_seed, None);
         assert_eq!(draft.qualifiers.len(), 11);
         assert!(draft.validate().is_ok());
+        // ★v0.2.21 더블 · 4팀 진출: 6팀이면 6경기만 치르고, 안 치르는 경기 줄은 목록에서 빠진다(1호기 12-18 — 4줄이 남아 헷갈렸다)
+        choose(&mut state, Field::PlayInMode, Choice::PlayInMode(Some((true, 4))));
+        let draft = state.draft.as_ref().unwrap();
+        let stage = draft.play_in.as_ref().unwrap();
+        assert_eq!((stage.bracket.seeds, stage.advance(), stage.played().len()), (6, 4, 6));
+        assert!(draft.validate().is_ok());
+        let names: Vec<_> = rows(&state, draft).into_iter().map(|row| row.name).collect();
+        assert_eq!(names.len(), 6);
+        assert!(names.iter().all(|name| !name.contains("경기 없음")));
     }
 
     fn cup_with_berths() -> State {
@@ -3058,6 +3162,7 @@ mod tests {
                     slots,
                     source: crate::tournament::BerthSource::Season { year: 2026, season: 0 },
                 }),
+                stock: None,
             }],
             ..State::default()
         }
@@ -3089,7 +3194,7 @@ mod tests {
         assert!(draft.qualifiers.contains(&first));
         assert!(draft.validate().is_ok());
         // 플레이인으로 자리가 19개가 되면 게임 기준으로는 못 채운다 → 자유 지정이면 된다
-        choose(&mut state, Field::PlayInMode, Choice::PlayInMode(Some((true, false))));
+        choose(&mut state, Field::PlayInMode, Choice::PlayInMode(Some((true, 1))));
         assert!(state.draft.as_ref().unwrap().validate().is_err());
         choose(&mut state, Field::SeedMode, Choice::SeedMode(true));
         assert!(state.draft.as_ref().unwrap().validate().is_ok());
@@ -3135,6 +3240,7 @@ mod tests {
             applied: None,
             skip: None,
             free: false,
+            balanced: false,
         };
         let mut json: serde_json::Value = serde_json::to_value(&rule).unwrap();
         json.as_object_mut().unwrap().remove("free");
@@ -3156,6 +3262,7 @@ mod tests {
                     saved: None,
                     timing: Timing::Current,
                     berths: None,
+                    stock: None,
                 },
                 Competition {
                     target: cup,
@@ -3164,6 +3271,7 @@ mod tests {
                     saved: None,
                     timing: Timing::Future,
                     berths: None,
+                    stock: None,
                 },
             ],
             ..State::default()
@@ -3209,6 +3317,7 @@ mod tests {
             }),
             timing: Timing::Current,
             berths: None,
+            stock: None,
         }
     }
 

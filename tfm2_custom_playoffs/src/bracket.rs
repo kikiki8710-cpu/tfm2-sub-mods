@@ -58,6 +58,28 @@ pub struct View {
     pub groups: usize,
     pub games: Vec<Game>,
     pub columns: Vec<Column>,
+    /// ★v0.2.21 조 순위표(조마다 위에서 아래 순서) — 게임 틀(조 4칸 × 4줄)에 안 들어가는 조별 대회만 채운다(`big_groups`)
+    pub standings: Vec<Vec<Standing>>,
+}
+
+/// ★v0.2.21 조 순위표 한 줄
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Standing {
+    pub team: usize,
+    pub logo: Option<String>,
+    pub win: i64,
+    pub lose: i64,
+    pub set_diff: i64,
+}
+
+/// 게임 조별 틀 한 조의 팀 줄 수(rank.ui `#group{n}` 아래 `#team0`~`#team3` · `team4` 없음)
+const GROUP_ROWS: usize = 4;
+
+/// ★v0.2.21 게임 조별 틀(조 4칸 × 팀 4줄)에 다 안 들어가는 조별 대회 — tag 2 에서 모드가 조 순위표를 그린다(Nothing 제보 12-15:
+/// 8팀 2조 대회에서 조마다 위 4팀만 보였다).
+pub fn big_groups(view: &View) -> bool {
+    view.cup && !view.no_groups
+        && (view.standings.len() > GROUP_SLOTS || view.standings.iter().any(|group| group.len() > GROUP_ROWS))
 }
 
 // ───────────── 배치(순수 계산 · 단위 검증) ─────────────
@@ -408,7 +430,7 @@ fn shown(client: &StableClient<'_>) -> Option<(u8, usize)> {
 fn matches(view: &View, tag: u8, competition: usize) -> bool {
     view.competition == competition && match tag {
         1 => !view.cup,
-        2 => view.cup && view.no_groups,
+        2 => view.cup && (view.no_groups || big_groups(view)),
         3 => view.cup,
         _ => false,
     }
@@ -738,6 +760,114 @@ fn fill(client: &mut StableClient<'_>, view: &View) {
     }
 }
 
+/// ★v0.2.21 조 순위표 배치: 조 칸의 (열 수, 줄 수). 1조 = 1열 · 2~4조 = 2열(게임 틀과 같은 2×2) · 5조↑ = 3열.
+pub fn table_grid(groups: usize) -> (usize, usize) {
+    let columns = match groups { 0 | 1 => 1, 2..=4 => 2, _ => 3 };
+    (columns, groups.max(1).div_ceil(columns))
+}
+
+const TABLE_GAP: i32 = 15;
+/// 게임 조 칸 폭(rank.ui `#group0` 792.5) — 열 폭(순위 80 · 승 100 · 패 100 · 세트 득실 120)을 이 비율로 줄인다
+const GAME_GROUP_W: i32 = 792;
+
+fn text_label(id: &str, x: i32, w: i32, h: i32, size: i32, color: &str, align: &str, text: &str) -> String {
+    format!(
+        "#{id}:label {{ @\"asset/base/style/main#label\"; ignore_event:true; x:{x}px; width:{w}px; height:{h}px;
+         align_x:{align}; align_y:Center; color:{color}; size:{size}; text:\"{text}\"; }}\n"
+    )
+}
+
+/// 조 순위표 — 게임 `tournament_group` 틀(조 칸 #161721 · 머리 줄 #0f1016 · 순위/팀/승/패/세트 득실)을 조 수·팀 수에 맞춰 늘린다.
+fn table_source(view: &View) -> String {
+    let total_h = HEADER_H + DATA_H;
+    let (columns, rows) = table_grid(view.standings.len());
+    let panel_w = (AREA_W - TABLE_GAP * (columns as i32 - 1)) / columns as i32;
+    let panel_h = (total_h - TABLE_GAP * (rows as i32 - 1)) / rows as i32;
+    let scale = |w: i32| w * panel_w / GAME_GROUP_W;
+    let (rank_w, win_w, lose_w, diff_w) = (scale(80), scale(100), scale(100), scale(120));
+    let team_w = panel_w - rank_w - win_w - lose_w - diff_w;
+    let header = [
+        (rank_w, "#"),
+        (win_w, crate::lang::l("승", "W")),
+        (lose_w, crate::lang::l("패", "L")),
+        (diff_w, crate::lang::l("세트 득실", "Set +/-")),
+    ];
+    let mut s = format!("{ROOT_NAME}:empty {{ x:0px; y:52px; width:{AREA_W}px; height:{total_h}px; z:50;\n");
+    for (g, group) in view.standings.iter().enumerate() {
+        let x = (g % columns) as i32 * (panel_w + TABLE_GAP);
+        let y = (g / columns) as i32 * (panel_h + TABLE_GAP);
+        let row_h = ((panel_h - HEADER_H) / group.len().max(GROUP_ROWS) as i32).max(24);
+        let (size, slot) = if row_h >= 60 { (18, 40) } else if row_h >= 40 { (16, 32) } else { (14, (row_h - 6).max(16)) };
+        let letter = char::from(b'A' + (g % 26) as u8);
+        let title = crate::tr!("{letter}조", "Group {letter}");
+        s += &format!(
+            "#group{g}:color {{ x:{x}px; y:{y}px; width:{panel_w}px; height:{panel_h}px; color:#161721ff; rounding:Uniform {{ rounding:12; }}\n"
+        );
+        s += &format!(
+            "#header:color {{ width:{panel_w}px; height:{HEADER_H}px; color:#0f1016ff; rounding:Individual {{ top_left:12; top_right:12; }}\n"
+        );
+        s += &text_label("rank", 0, rank_w, HEADER_H, 16, "#e8e8e8ff", "Center", header[0].1);
+        s += &text_label("team", rank_w + 12, team_w - 12, HEADER_H, 16, "#e8e8e8ff", "Left", &title);
+        let mut column_x = rank_w + team_w;
+        for (i, (w, text)) in header.iter().enumerate().skip(1) {
+            s += &text_label(&format!("c{i}"), column_x, *w, HEADER_H, 16, "#e8e8e8ff", "Center", text);
+            column_x += w;
+        }
+        s += "}\n";
+        for (r, row) in group.iter().enumerate() {
+            let top = HEADER_H + r as i32 * row_h;
+            s += &format!("#row{r}:empty {{ y:{top}px; width:{panel_w}px; height:{row_h}px;\n");
+            if r > 0 {
+                s += &format!(
+                    "#line:image {{ source:\"asset/base/sprite/white\"; ignore_event:true; x:10px; width:{}px; height:1px; color:#1d1f2cff; }}\n",
+                    panel_w - 20
+                );
+            }
+            s += &text_label("rank", 0, rank_w, row_h, size, "#e8e8e8ff", "Center", &format!("#{}", r + 1));
+            s += &format!(
+                "#logo_slot:color {{ x:{}px; width:{slot}px; height:{slot}px; anchor_y:0.5; pivot_y:0.5; color:#1d1f2cff; rounding:Uniform {{ rounding:8; }}\n",
+                rank_w + 12
+            );
+            if row.logo.is_some() {
+                s += &format!(
+                    "#logo:image {{ width:{0}px; height:{0}px; anchor_x:0.5; pivot_x:0.5; anchor_y:0.5; pivot_y:0.5; ignore_event:true; source:\"asset/base/aseprite_resources/team_logo\"; }}\n",
+                    slot * 4 / 5
+                );
+            }
+            s += "}\n";
+            let name_x = rank_w + 12 + slot + 10;
+            s += &text_label("name", name_x, rank_w + team_w - name_x - 8, row_h, size, "#e8e8e8ff", "Left", "");
+            let diff = if row.set_diff > 0 { format!("+{}", row.set_diff) } else { row.set_diff.to_string() };
+            let mut column_x = rank_w + team_w;
+            for (i, (w, value)) in [(win_w, row.win.to_string()), (lose_w, row.lose.to_string()), (diff_w, diff)].iter().enumerate() {
+                s += &text_label(&format!("c{}", i + 1), column_x, *w, row_h, size, "#e8e8e8ff", "Center", value);
+                column_x += w;
+            }
+            s += "}\n";
+        }
+        s += "}\n";
+    }
+    s += "}\n";
+    s
+}
+
+/// 조 순위표의 팀 이름·로고(클라이언트만 아는 것)를 채운다.
+fn fill_table(client: &mut StableClient<'_>, view: &View) {
+    for (g, group) in view.standings.iter().enumerate() {
+        for (r, row) in group.iter().enumerate() {
+            let base = format!("{}.group{g}.row{r}", root());
+            let name = client.team_name(row.team).unwrap_or_default();
+            client.ui_set_text(&format!("{base}.name"), &name);
+            if let Some(logo) = &row.logo {
+                let path = format!("{base}.logo_slot.logo");
+                if client.ui_exists(&path) {
+                    client.ui_set_team_logo(&path, logo);
+                }
+            }
+        }
+    }
+}
+
 /// 진단 로그 — 모드 폴더에 `cpo_debug.txt` 가 있을 때만 `cpo_debug.log` 에 쓴다(배포본 기본 꺼짐).
 fn debug_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -849,7 +979,9 @@ pub fn frame(client: &mut StableClient<'_>, views: &[View], overlay: &mut Overla
     // 순위 화면 리그 플레이오프·국제대회 녹아웃을 열 때와 보는 동안 ~5초마다 서버에 대진표 새로 고침을 요청한다(경기 결과 반영)
     if target.is_some() {
         if target != overlay.last_target || overlay.frames % 300 == 0 {
-            client.send_command(crate::BRACKET_COMMAND, b"");
+            // ★v0.2.21 고른 시즌의 대회 id 를 같이 보낸다 — 서버는 현재 시즌 말고도 이 대회의 대진을 만든다(지난 시즌 플레이오프 · Nothing 제보 12-15)
+            let selected = target.map(|(_, competition)| competition.to_string()).unwrap_or_default();
+            client.send_command(crate::BRACKET_COMMAND, selected.as_bytes());
         }
         overlay.frames += 1;
     } else {
@@ -873,23 +1005,26 @@ pub fn frame(client: &mut StableClient<'_>, views: &[View], overlay: &mut Overla
         }
         return;
     };
+    // ★v0.2.21 tag 2 + 게임 틀에 안 들어가는 조별 대회 = 조 순위표, 그 밖엔 대진표(같은 View 를 tag 2·3 이 같이 쓰므로 키에 넣는다)
+    let table = target.is_some_and(|(tag, _)| tag == 2) && big_groups(view);
     let mut hasher = DefaultHasher::new();
     view.hash(&mut hasher);
     lang_gen.hash(&mut hasher);
+    table.hash(&mut hasher);
     let key = hasher.finish();
     if overlay.key != Some(key) || !client.ui_exists(&root()) {
         if client.ui_exists(&root()) {
             client.ui_remove_node(&root());
         }
         let l = layout(view);
-        let src = source(view, &l);
+        let src = if table { table_source(view) } else { source(view, &l) };
         let spawned = client.ui_spawn_source(RANK, &src);
         if debug_on() { debug(&format!(
             "spawn={spawned} bytes={} after: rank_visible={:?} root_exists={:?} children={:?}\n--- source ---\n{src}\n--- end ---",
             src.len(), client.ui_visible(RANK), client.ui_exists(&root()), client.ui_child_names(RANK)
         )); }
         if spawned {
-            fill(client, view);
+            if table { fill_table(client, view) } else { fill(client, view) }
             overlay.key = Some(key);
         } else {
             overlay.key = None;
@@ -920,7 +1055,7 @@ mod tests {
             game([Some(4), Some(5)]),
         ];
         let view = View {
-            competition: 0, cup: false, no_groups: false, groups: 0, games,
+            competition: 0, cup: false, no_groups: false, groups: 0, games, standings: vec![],
             columns: vec![
                 Column { title: "R1".into(), games: vec![0, 1, 2, 3], section: 0 },
                 Column { title: "R2".into(), games: vec![4, 5], section: 0 },
@@ -950,7 +1085,7 @@ mod tests {
         lower.from_loser = [true, true];
         lower.sides[1].team = None;
         let view = View {
-            competition: 0, cup: true, no_groups: false, groups: 0,
+            competition: 0, cup: true, no_groups: false, groups: 0, standings: vec![],
             games: vec![game([None, None]), game([None, None]), lower, game([Some(0), Some(1)])],
             columns: vec![
                 Column { title: "R1".into(), games: vec![0, 1, 2], section: 0 },
@@ -970,7 +1105,7 @@ mod tests {
     /// ★v0.2.13 tag 2(그룹 스테이지)는 조 없는 국제대회 대진표만 덮는다 — 조가 있으면 게임 조별 표, 리그 대진표는 tag 1 만
     #[test]
     fn group_stage_tag_draws_only_cups_without_groups() {
-        let view = |cup, no_groups| View { competition: 7, cup, no_groups, groups: 0, games: vec![], columns: vec![] };
+        let view = |cup, no_groups| View { competition: 7, cup, no_groups, groups: 0, games: vec![], columns: vec![], standings: vec![] };
         let knockout_cup = view(true, true);
         assert!(matches(&knockout_cup, 2, 7) && matches(&knockout_cup, 3, 7));
         assert!(!matches(&knockout_cup, 1, 7) && !matches(&knockout_cup, 2, 8));
@@ -983,7 +1118,19 @@ mod tests {
     /// ★v0.2.14 남는 조 칸: tag 2 + 모드 조별 규칙 대회 + 조 1~3개일 때만 `조 수..4`. 4조·조 없음·다른 tag·다른 대회는 안 숨김.
     #[test]
     fn spare_group_slots_only_for_group_cups_with_fewer_than_four_groups() {
-        let view = |competition, cup, no_groups, groups| View { competition, cup, no_groups, groups, games: vec![], columns: vec![] };
+        // ★v0.2.21 조에 5팀↑ 또는 5조↑ 이면 tag 2 를 모드 순위표가 맡는다(4×4 이하는 게임 틀)
+        let row = |team| Standing { team, logo: None, win: 0, lose: 0, set_diff: 0 };
+        let table = |groups: usize, teams: usize| View {
+            competition: 3, cup: true, no_groups: false, groups, games: vec![], columns: vec![],
+            standings: (0..groups).map(|g| (0..teams).map(|t| row(g * 10 + t)).collect()).collect(),
+        };
+        assert!(big_groups(&table(2, 8)) && matches(&table(2, 8), 2, 3));
+        assert!(big_groups(&table(6, 4)) && !big_groups(&table(4, 4)) && !matches(&table(4, 4), 2, 3));
+        assert!(matches(&table(4, 4), 3, 3));
+        assert_eq!(table_grid(2), (2, 1));
+        assert_eq!(table_grid(6), (3, 2));
+        assert!(table_source(&table(2, 8)).contains("#row7:empty"));
+        let view = |competition, cup, no_groups, groups| View { competition, cup, no_groups, groups, games: vec![], columns: vec![], standings: vec![] };
         let views = [view(7, true, false, 2), view(8, true, false, 4), view(9, true, true, 0), view(7, false, false, 0), view(10, true, false, 1)];
         assert_eq!(spare_group_slots(&views, Some((2, 7))), 2..4);
         assert_eq!(spare_group_slots(&views, Some((2, 10))), 1..4);
@@ -999,7 +1146,7 @@ mod tests {
     fn eight_match_columns_shrink_boxes_without_overlap() {
         let games: Vec<Game> = (0..8).map(|_| game([None, None])).collect();
         let view = View {
-            competition: 0, cup: false, no_groups: false, groups: 0, games,
+            competition: 0, cup: false, no_groups: false, groups: 0, games, standings: vec![],
             columns: vec![Column { title: "S1".into(), games: (0..8).collect(), section: 0 }],
         };
         let l = layout(&view);

@@ -1,3 +1,4 @@
+use crate::calendar;
 use crate::format::{Bracket, Fixture, Format, Seed, Slot};
 use crate::native::Game;
 use crate::season::{self, get, load_match, CupSchedule, Day, Schedule};
@@ -12,6 +13,8 @@ const RULE_PREFIX: &str = "cup_rules.v1.";
 /// 같은 키에 두면 옛 판이 `second_seed` 를 버린 채 읽어 참가팀 수 검증에 실패하고, 옛 `refresh` 는 그 자리에서 멈춰
 /// **다른 국제대회 규칙 갱신까지** 멈춘다(`rule.validate()?`). 키를 나누면 옛 판에선 이 규칙만 빠진다.
 const RULE_PREFIX_V2: &str = "cup_rules.v2.";
+/// ★v0.2.21 4팀 진출 플레이인이 든 규칙(v0.2.20 이하는 `more_seeds` 를 버리고 읽어 참가팀 수가 안 맞는다 — 같은 이유로 키를 나눈다)
+const RULE_PREFIX_V3: &str = "cup_rules.v3.";
 pub const MAX_CUP_ENTRANTS: Seed = 24;
 pub const MAX_PLAY_IN_TEAMS: Seed = 8;
 
@@ -33,6 +36,8 @@ pub struct Rule {
     /// v0.2.2 이전 규칙에는 이 필드가 없고 자유 지정으로 동작했으므로 기본값은 true.
     #[serde(default = "legacy_free")]
     pub free: bool,
+    #[serde(default)]
+    pub balanced: bool,
 }
 
 fn legacy_free() -> bool {
@@ -153,6 +158,10 @@ pub struct PlayIn {
     /// None = 1팀 진출(결승 승자 → `main_seed`, v0.2.14 까지와 같음).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub second_seed: Option<Seed>,
+    /// ★v0.2.21 4팀 진출(Archie_3 요청 12-15): 3·4번 진출팀의 본선 자리. 비어 있으면 1·2팀 진출(v0.2.20 까지와 같은 JSON).
+    /// 진출팀 = 끝에서부터 치르지 않는 경기들이 받는 바깥 출처(`cut`) — 싱글 8팀 = 8강 승자 넷 · 더블 8팀 = 승자조 결승·패자조 준결승에 오를 넷.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_seeds: Vec<Seed>,
 }
 
 impl PlayIn {
@@ -163,30 +172,95 @@ impl PlayIn {
         {
             return Err(crate::lang::l("플레이인 참가 팀 수 또는 본선 진출 자리를 확인하세요.", "Check the play-in team count or the main-stage slot for its winner.").into());
         }
-        if let Some(second) = self.second_seed {
-            if !(1..=main_teams).contains(&second) || second == self.main_seed {
-                return Err(crate::lang::l("플레이인 두 진출팀의 본선 자리를 서로 다르게 고르세요.", "Pick two different main-stage slots for the two play-in qualifiers.").into());
+        if !self.more_seeds.is_empty() && (self.second_seed.is_none() || self.more_seeds.len() != 2) {
+            return Err(crate::lang::l("플레이인 진출 팀 수는 1·2·4팀 가운데 하나여야 합니다.", "Play-in qualifiers must be 1, 2 or 4 teams.").into());
+        }
+        if self.second_seed.is_some() {
+            let seeds = self.exit_seeds();
+            if seeds.iter().any(|seed| !(1..=main_teams).contains(seed))
+                || seeds.iter().collect::<BTreeSet<_>>().len() != seeds.len()
+            {
+                return Err(crate::lang::l("플레이인 진출팀의 본선 자리를 서로 다르게 고르세요.", "Pick a different main-stage slot for each play-in qualifier.").into());
             }
-            let last = self.bracket.matches.last().expect("validated bracket has a final");
-            if last.slots.iter().any(|slot| matches!(slot, Slot::Seed(_))) {
+            if self.cut().is_none() {
                 return Err(crate::lang::l(
-                    "플레이인에서 2팀이 진출하려면 결승의 두 자리가 모두 앞 경기 결과여야 합니다. 플레이인 팀 수를 늘리세요.",
-                    "For two play-in qualifiers both final slots must come from earlier matches. Add more play-in teams.",
+                    "이 대진으로는 그 수만큼 진출팀을 정할 수 없습니다(진출팀은 모두 경기를 이기고 올라와야 합니다). 플레이인 팀 수를 늘리세요.",
+                    "This bracket cannot decide that many qualifiers (each must win a match to qualify). Add more play-in teams.",
                 ).into());
             }
         }
         Ok(())
     }
 
-    /// 본선에 올라가는 팀 수(1 또는 2)
+    /// 본선에 올라가는 팀 수(1·2·4)
     pub fn advance(&self) -> usize {
-        1 + usize::from(self.second_seed.is_some())
+        1 + usize::from(self.second_seed.is_some()) + self.more_seeds.len()
     }
 
-    /// 실제로 치르는 플레이인 경기 — 2팀 진출이면 결승을 뺀다.
+    /// 진출팀이 들어갈 본선 자리(1번 진출팀부터)
+    pub fn exit_seeds(&self) -> Vec<Seed> {
+        std::iter::once(self.main_seed).chain(self.second_seed).chain(self.more_seeds.iter().copied()).collect()
+    }
+
+    /// 진출팀 본선 자리를 통째로 바꾼다(개수 = 진출 팀 수 1·2·4)
+    pub fn set_exit_seeds(&mut self, seeds: &[Seed]) {
+        self.main_seed = seeds.first().copied().unwrap_or(self.main_seed);
+        self.second_seed = seeds.get(1).copied();
+        self.more_seeds = seeds.get(2..).map_or_else(Vec::new, <[Seed]>::to_vec);
+    }
+
+    /// 진출팀 본선 자리를 `count` 개로 맞추고 1..=main 안에서 서로 다르게 한다 — 넘치거나 겹친 자리·새 자리는
+    /// 아래 번호부터 빈 자리(2팀 진출 기본값 = 1번 자리 바로 위 · v0.2.15 와 같음).
+    pub fn fit_exits(&mut self, main: Seed, count: usize) {
+        let mut wanted = self.exit_seeds();
+        wanted.truncate(count);
+        let mut used: Vec<Seed> = vec![];
+        for index in 0..count {
+            let seed = wanted.get(index).copied().filter(|seed| (1..=main).contains(seed) && !used.contains(seed));
+            let pick = seed
+                .or_else(|| (1..=main).rev().find(|s| !used.contains(s) && !wanted.contains(s)))
+                .or_else(|| (1..=main).rev().find(|s| !used.contains(s)))
+                .unwrap_or(main);
+            used.push(pick);
+        }
+        self.set_exit_seeds(&used);
+    }
+
+    /// 여러 팀 진출: 대진 끝에서 치르지 않을 경기 수와 그 경기들이 받는 바깥 출처(= 진출팀, 경기 순서·자리 순서).
+    /// 진출 수와 출처 수가 맞는 가장 짧은 꼬리를 고른다 — 2팀 = 결승 하나(v0.2.15 와 같음) · 4팀 = 싱글 준결승 둘+결승 ·
+    /// 더블 승자조 결승·패자조 준결승부터 끝까지. 출처가 전부 앞 경기 승자가 아니면(부전승 시드·패자) None. 1팀 진출은 None.
+    pub fn cut(&self) -> Option<(usize, Vec<Slot>)> {
+        let want = self.advance();
+        let matches = &self.bracket.matches;
+        if want < 2 {
+            return None;
+        }
+        for skip in 1..matches.len() {
+            let first = matches.len() - skip; // 이 번호(1부터) 다음 경기부터 안 치른다
+            let mut outside = vec![];
+            for fixture in &matches[first..] {
+                for slot in fixture.slots {
+                    let inside = matches!(slot, Slot::Winner(n) | Slot::Loser(n) if n > first);
+                    if !inside && !outside.contains(&slot) {
+                        outside.push(slot);
+                    }
+                }
+            }
+            if outside.len() == want {
+                return outside.iter().all(|slot| matches!(slot, Slot::Winner(_))).then_some((skip, outside));
+            }
+            if outside.len() > want {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// 실제로 치르는 플레이인 경기 — 여러 팀 진출이면 `cut` 꼬리를 뺀다.
     pub fn played(&self) -> &[Fixture] {
         let matches = &self.bracket.matches[..];
-        if self.second_seed.is_some() { &matches[..matches.len().saturating_sub(1)] } else { matches }
+        let skip = if self.second_seed.is_some() { self.cut().map_or(1, |(skip, _)| skip) } else { 0 };
+        &matches[..matches.len().saturating_sub(skip)]
     }
 
     /// 치르는 경기의 라운드 수
@@ -202,14 +276,14 @@ impl PlayIn {
     /// 플레이인에서 본선으로 가는 (본선 자리, 플레이인 대진 안 출처) — 1팀 진출 = [(main_seed, 결승 승자)]
     pub fn exits(&self) -> Vec<(Seed, Slot)> {
         let count = self.bracket.matches.len();
-        match (self.second_seed, self.bracket.matches.last()) {
-            (Some(second), Some(last)) => vec![(self.main_seed, last.slots[0]), (second, last.slots[1])],
-            _ => vec![(self.main_seed, Slot::Winner(count))],
+        match self.cut() {
+            Some((_, sources)) => self.exit_seeds().into_iter().zip(sources).collect(),
+            None => vec![(self.main_seed, Slot::Winner(count))],
         }
     }
 
     pub fn is_exit(&self, seed: Seed) -> bool {
-        seed == self.main_seed || self.second_seed == Some(seed)
+        self.exit_seeds().contains(&seed)
     }
 
     /// 본선 직행 자리 → 참가팀 목록 칸(플레이인 진출 자리는 None)
@@ -217,7 +291,7 @@ impl PlayIn {
         if self.is_exit(seed) {
             return None;
         }
-        let before = [Some(self.main_seed), self.second_seed].into_iter().flatten().filter(|&exit| exit < seed).count();
+        let before = self.exit_seeds().into_iter().filter(|&exit| exit < seed).count();
         Some(usize::from(seed - 1) - before)
     }
 
@@ -255,8 +329,9 @@ impl Rule {
 }
 
 fn rule_key(id: usize, rule: &Rule) -> String {
-    let two = rule.play_in.as_ref().is_some_and(|stage| stage.second_seed.is_some());
-    format!("{}{id}", if two { RULE_PREFIX_V2 } else { RULE_PREFIX })
+    let advance = rule.play_in.as_ref().map_or(1, PlayIn::advance);
+    let prefix = match advance { 1 => RULE_PREFIX, 2 => RULE_PREFIX_V2, _ => RULE_PREFIX_V3 };
+    format!("{prefix}{id}")
 }
 
 fn read_rule(ctx: &StableServerCtx<'_>, key: &str) -> Option<Rule> {
@@ -265,13 +340,13 @@ fn read_rule(ctx: &StableServerCtx<'_>, key: &str) -> Option<Rule> {
 
 /// 저장된 국제대회 규칙(v2 키 우선)
 pub fn current_rule(ctx: &StableServerCtx<'_>, id: usize) -> Option<Rule> {
-    read_rule(ctx, &format!("{RULE_PREFIX_V2}{id}")).or_else(|| read_rule(ctx, &format!("{RULE_PREFIX}{id}")))
+    [RULE_PREFIX_V3, RULE_PREFIX_V2, RULE_PREFIX].into_iter().find_map(|prefix| read_rule(ctx, &format!("{prefix}{id}")))
 }
 
 /// 규칙이 저장된 국제대회 id(v1·v2 키 합침)
 fn rule_ids(ctx: &StableServerCtx<'_>) -> BTreeSet<usize> {
     ctx.save_keys().iter()
-        .filter_map(|key| key.strip_prefix(RULE_PREFIX_V2).or_else(|| key.strip_prefix(RULE_PREFIX))?.parse::<usize>().ok())
+        .filter_map(|key| [RULE_PREFIX_V3, RULE_PREFIX_V2, RULE_PREFIX].into_iter().find_map(|prefix| key.strip_prefix(prefix))?.parse::<usize>().ok())
         .collect()
 }
 
@@ -291,7 +366,7 @@ pub(crate) fn store_rule(ctx: &mut StableServerCtx<'_>, id: usize, rule: &Rule) 
     }
     // 다른 쪽 키에 남은 옛 규칙을 치운다(1팀 ↔ 2팀 진출을 바꿨을 때). 지우지 못하면 읽을 수 없는 값으로 덮는다
     // (옛 판·새 판 모두 읽기 실패 = 규칙 없음으로 본다).
-    for prefix in [RULE_PREFIX, RULE_PREFIX_V2] {
+    for prefix in [RULE_PREFIX, RULE_PREFIX_V2, RULE_PREFIX_V3] {
         let other = format!("{prefix}{id}");
         if other != key && ctx.save_get_string(&other).is_some()
             && !ctx.save_remove_key(&other) && !ctx.save_set_string(&other, "")
@@ -451,6 +526,7 @@ fn resolve_entrants(
 enum Outcome {
     /// 이번 대회에 규칙을 적용했다 (대회 id, 안내 문구)
     Applied(usize, String),
+    TooShort(usize, String),
     /// ★v0.2.10 이번 대회는 이미 시작돼(경기가 진행됐거나 날짜가 지났다) 다시는 적용할 수 없다 — 다음 대회를 기다린다.
     /// 되돌릴 수 없는 상태만 여기로 온다(경기 상태는 Wait 로 돌아가지 않고 날짜는 앞으로만 간다).
     Started(usize),
@@ -458,21 +534,23 @@ enum Outcome {
     Waiting,
 }
 
-fn try_schedule(
-    ctx: &mut StableServerCtx<'_>,
-    id: usize,
-    rule: &Rule,
-) -> Result<Outcome, String> {
+enum Readiness {
+    Ready(Box<Schedule>),
+    Started(usize),
+    Waiting,
+}
+
+fn snapshot(ctx: &StableServerCtx<'_>, game: &Game, id: usize, rule: &Rule) -> Result<Readiness, String> {
     let Some(competition) = latest_competition(ctx, id)? else {
-        return Ok(Outcome::Waiting);
+        return Ok(Readiness::Waiting);
     };
     if Some(competition) == rule.skip || Some(competition) == rule.applied {
-        return Ok(Outcome::Waiting);
+        return Ok(Readiness::Waiting);
     }
     // ★v0.2.10 대회 레코드 전체는 적용할 때만 읽는다(매 틱 확인은 필드만)
     let finalized: Value = get(ctx, Kind::TournamentCompetition, competition, "finalized")?;
     if finalized.as_bool() != Some(false) {
-        return Ok(Outcome::Waiting);
+        return Ok(Readiness::Waiting);
     }
     let mut old = vec![];
     for field in ["group_matches", "tournament_matches"] {
@@ -486,18 +564,17 @@ fn try_schedule(
         }
     }
     if old.is_empty() {
-        return Ok(Outcome::Waiting);
+        return Ok(Readiness::Waiting);
     }
-    let game = Game::open(ctx)?;
     let today = Day::native(game.date().ok_or(crate::lang::l("현재 게임 날짜를 읽을 수 없습니다.", "Cannot read the current game date."))?);
     // 시작된 경기·지난 날짜는 되돌릴 수 없다 → 이 대회는 포기(Started). 날짜를 못 읽는 경기는 나중에 정해질 수 있어 Waiting.
     if old.iter().any(|(game, _)| {
         !game.editable() || Day::read(&game.date).is_some_and(|date| date <= today)
     }) {
-        return Ok(Outcome::Started(competition));
+        return Ok(Readiness::Started(competition));
     }
     if old.iter().any(|(game, _)| Day::read(&game.date).is_none()) {
-        return Ok(Outcome::Waiting);
+        return Ok(Readiness::Waiting);
     }
     let record: Value = get(ctx, Kind::TournamentCompetition, competition, "")?;
     let final_day = game
@@ -526,8 +603,47 @@ fn try_schedule(
             play_in: rule.play_in.clone(),
         }),
     };
-    let message = season::apply_schedule(ctx, &game, schedule, rule.format.clone())?;
-    Ok(Outcome::Applied(competition, message))
+    Ok(Readiness::Ready(Box::new(schedule)))
+}
+
+fn try_schedule(
+    ctx: &mut StableServerCtx<'_>, id: usize, rule: &Rule, choice: &calendar::Choice,
+) -> Result<Outcome, String> {
+    let Some(competition) = latest_competition(ctx, id)? else { return Ok(Outcome::Waiting) };
+    if Some(competition) == rule.skip || Some(competition) == rule.applied {
+        return Ok(Outcome::Waiting);
+    }
+    let game = Game::open(ctx)?;
+    match snapshot(ctx, &game, id, rule)? {
+        Readiness::Ready(schedule) => {
+            let competition = schedule.competition;
+            if *choice == calendar::Choice::Automatic {
+                if let Some(message) = season::automatic_shortage(ctx, &game, &schedule, &rule.format)? {
+                    return Ok(Outcome::TooShort(competition, message));
+                }
+            }
+            let message = season::apply_schedule(ctx, &game, *schedule, rule.format.clone(), choice)?;
+            Ok(Outcome::Applied(competition, message))
+        }
+        Readiness::Started(id) => Ok(Outcome::Started(id)),
+        Readiness::Waiting => Ok(Outcome::Waiting),
+    }
+}
+
+pub(crate) fn preview(
+    ctx: &StableServerCtx<'_>, id: usize, format: &Format,
+    entrants: Vec<CupSeed>, play_in: Option<PlayIn>, free: bool,
+) -> Result<season::Preview, String> {
+    let rule = Rule { format: format.clone(), entrants, play_in, applied: None, skip: None, free, balanced: true };
+    rule.validate()?;
+    let game = Game::open(ctx)?;
+    match snapshot(ctx, &game, id, &rule)? {
+        Readiness::Ready(schedule) => season::preview(ctx, &game, *schedule, format),
+        _ => Err(crate::lang::l(
+            "아직 편집할 수 있는 대진이 없습니다. 자동 배치는 다음 대진에 예약할 수 있습니다.",
+            "There is no editable bracket yet. Automatic scheduling can be queued for the next draw."
+        ).into()),
+    }
 }
 
 pub fn apply(
@@ -537,6 +653,7 @@ pub fn apply(
     entrants: Vec<CupSeed>,
     play_in: Option<PlayIn>,
     free: bool,
+    choice: &calendar::Choice,
 ) -> Result<String, String> {
     cup_type(ctx, id)?;
     let mut rule = Rule {
@@ -546,12 +663,18 @@ pub fn apply(
         applied: None,
         skip: None,
         free,
+        balanced: *choice != calendar::Choice::Legacy,
     };
     rule.validate()?;
-    let message = match try_schedule(ctx, id, &rule)? {
+    let manual = matches!(choice, calendar::Choice::Manual { .. });
+    let message = match try_schedule(ctx, id, &rule, choice)? {
+        Outcome::TooShort(_, error) => return Err(error),
         Outcome::Applied(competition, message) => {
             rule.applied = Some(competition);
             message
+        }
+        Outcome::Started(_) | Outcome::Waiting if manual => {
+            return Err(crate::lang::l("이 대회의 달력이 바뀌었습니다. 날짜를 다시 불러오세요.", "This calendar changed. Refresh it before applying manual dates.").into());
         }
         Outcome::Started(comp) => {
             // ★v0.2.10 이미 시작된 대회는 그대로 두고 다음 대회를 기다린다(refresh 가 매 틱 다시 읽지 않게 기록)
@@ -590,7 +713,13 @@ fn refresh_one(ctx: &mut StableServerCtx<'_>, id: usize) -> Result<(), String> {
             return Ok(());
         };
         rule.validate()?;
-        match try_schedule(ctx, id, &rule)? {
+        let choice = if rule.balanced { calendar::Choice::Automatic } else { calendar::Choice::Legacy };
+        match try_schedule(ctx, id, &rule, &choice)? {
+            Outcome::TooShort(competition, error) => {
+                rule.skip = Some(competition);
+                store_rule(ctx, id, &rule)?;
+                return Err(error);
+            }
             Outcome::Applied(competition, _) => {
                 rule.applied = Some(competition);
                 rule.skip = None;

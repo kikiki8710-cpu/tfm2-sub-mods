@@ -41,6 +41,9 @@ pub struct Layout {
     /// get_final_team_for_rank_with_matches game_core 판과 그 호출 지점(get_real_id)
     rank_core: usize,
     rank_core_calls: &'static [usize],
+    /// ★v0.2.22 국제대회 최종 순위 함수(out Vec, TC, {db, 경기 목록}) 와 상금 함수 안의 호출 지점 (0 = 없음)
+    cup_rank: usize,
+    cup_prize_call: usize,
     /// 같은 함수의 game_view 판(팀 역사 화면 league_final_rank)과 호출 지점 (0 = 없음)
     rank_view: usize,
     rank_view_calls: &'static [usize],
@@ -54,6 +57,12 @@ pub struct Layout {
     /// 국제대회 우승·준우승 횟수 → 결승 칸 min(len,14)-1
     panel_cup: usize,
     panel_cup_bytes: [u8; 12],
+    /// Team awards skip cups whose group list is empty, before resolving their final.
+    panel_cup_group_gate: usize,
+    /// test rcx,rcx; je skip; lea competition record into its version-specific register
+    panel_cup_group_gate_bytes: [u8; 9],
+    /// When there are no groups, look up the final and compare its winner/runner-up with the team.
+    panel_cup_final_lookup: usize,
     // ★v0.2.6(12-03) 순위 화면 — RE 2026-12-03_0.8.0b_순위화면_빈화면.
     /// rank_ui create 의 리그 플레이오프 len 로드 → min(len,8) (8칸 넘으면 노드 못 찾아 화면이 통째로 사라짐).
     /// 지점 = 덮어쓸 명령 바이트(≥5B · rip 상대 없음 — 동굴에서 그대로 다시 실행) · 앞 3바이트 = 지문.
@@ -97,12 +106,16 @@ static LAYOUTS: [Layout; 2] = [
         // rdi=len r10=ptr → r14 = ptr[min(len-1,7)] (rdi 를 scratch 로 — 0x1b9d75d xor edi,edi 전까지 안 읽힘)
         season_body: &[0x48, 0xff, 0xcf, 0x48, 0x83, 0xff, 0x07, 0x76, 0x05, 0xbf, 0x07, 0, 0, 0, 0x4d, 0x8b, 0x34, 0xfa],
         rank_core: 0x1b5e630, rank_core_calls: &[0x15cf9f0],
+        cup_rank: 0x1b5bf20, cup_prize_call: 0x14f392b, // 상금 함수 0x14f3310 안
         // ★0.8.0 game_view 는 6인자 순위 함수 대신 league_final_rank 0x267a320 의 find 클로저를 부른다
         rank_view: 0x2653d20, rank_view_calls: &[0x267a6bb, 0x267a6dc], rank_view_closure: true,
         panel_league: 0x2c4621a, // in 0x2c45d70 — mov rbx,[rcx+rax*8-8]
         panel_league_bytes: [0x48, 0x8b, 0x8f, 0x48, 0xff, 0xff, 0xff, 0x48, 0x8b, 0x5c, 0xc1, 0xf8],
         panel_cup: 0x2c46e57, // mov rdi,[rcx+rax*8-8]
         panel_cup_bytes: [0x49, 0x8b, 0x8f, 0x68, 0xff, 0xff, 0xff, 0x48, 0x8b, 0x7c, 0xc1, 0xf8],
+        panel_cup_group_gate: 0x2c46d52,
+        panel_cup_group_gate_bytes: [0x48, 0x85, 0xc9, 0x74, 0x9c, 0x4c, 0x8d, 0x3c, 0x03],
+        panel_cup_final_lookup: 0x2c46e40,
         // ★0.8.0 in rank_ui create 0x2c23db0 — LC 조회(call 0x28916b0; test; je) 뒤 mov rsi,rax; mov rbx,[rax+0x28]
         rank_len: 0x2c26828,
         rank_len_pre: [0xf4, 0xff, 0xff], // je rel32 꼬리
@@ -712,7 +725,85 @@ pub fn publish_rankings(fresh: BTreeMap<usize, Ranking>) {
     RANKINGS.lock().unwrap_or_else(|error| error.into_inner()).extend(fresh);
 }
 
+/// ★v0.2.22 모드가 바꾼 국제대회의 최종 순위(1위부터 · 참가 팀 전체). 대회 경기가 모두 끝난 뒤에만 채운다.
+static CUP_PLACES: Mutex<BTreeMap<usize, Vec<usize>>> = Mutex::new(BTreeMap::new());
+static CUP_RANK_ORIGINAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn has_cup_places(competition: usize) -> bool {
+    CUP_PLACES.lock().unwrap_or_else(|error| error.into_inner()).contains_key(&competition)
+}
+
+pub fn publish_cup_places(competition: usize, places: Vec<usize>) {
+    CUP_PLACES.lock().unwrap_or_else(|error| error.into_inner()).insert(competition, places);
+}
+
+/// 게임이 낸 국제대회 순위 목록을 모자란 만큼만 채운다. 게임 순서는 그대로 두고(화면에 보이는 순위와 같게), 두 번 나온 팀은
+/// 뒤엣것을 빼고, 빠진 팀을 `places` 순서로 붙인다. 길이는 게임이 낼 수 있는 최대(8)까지.
+/// 게임이 아직 순위를 안 냈거나(빈 목록) 우승·준우승·참가 팀이 `places` 와 다르면 손대지 않는다(None).
+pub(crate) fn fill_cup_list(stock: &[usize], places: &[usize]) -> Option<Vec<usize>> {
+    if stock.len() < 2 || places.get(..2) != stock.get(..2) || stock.iter().any(|team| !places.contains(team)) {
+        return None;
+    }
+    let mut list: Vec<usize> = vec![];
+    for &team in stock.iter().chain(places) {
+        if list.len() < 8.max(stock.len()) && !list.contains(&team) {
+            list.push(team);
+        }
+    }
+    Some(list)
+}
+
+/// 상금 함수 0x14f3310 의 순위 함수 호출을 대신한다. 돌려주는 값 = 상금 지급에 요구할 수 있는 최대 순위 수
+/// (참가 팀이 상금 칸보다 적으면 팀 수, 아니면 제한 없음). out = Vec<usize>{cap, ptr, len}(프로세스 힙).
+/// TournamentCompetition: id +0xa8 (0.8.0).
+extern "system" fn cup_ranked(out: *mut [usize; 3], competition: usize, matches: usize) -> usize {
+    let original = CUP_RANK_ORIGINAL.load(std::sync::atomic::Ordering::Acquire);
+    let rank: unsafe extern "system" fn(*mut [usize; 3], usize, usize) -> usize = unsafe { mem::transmute(original) };
+    unsafe { rank(out, competition, matches); }
+    std::panic::catch_unwind(|| {
+        let id = usize_at(competition.wrapping_add(0xa8))?;
+        let places = CUP_PLACES.lock().unwrap_or_else(|error| error.into_inner()).get(&id).cloned()?;
+        let [cap, data, len] = unsafe { *out };
+        if len > 64 || (len > 0 && !heap_ptr(data)) {
+            return None;
+        }
+        let stock = (0..len).map(|i| usize_at(data + i * 8)).collect::<Option<Vec<_>>>()?;
+        let list = fill_cup_list(&stock, &places)?;
+        if list != stock {
+            unsafe {
+                let heap = GetProcessHeap();
+                let fresh = HeapAlloc(heap, 0, list.len() * 8);
+                if fresh.is_null() {
+                    return None;
+                }
+                ptr::copy_nonoverlapping(list.as_ptr(), fresh.cast::<usize>(), list.len());
+                *out = [list.len(), fresh as usize, list.len()];
+                if cap != 0 {
+                    HeapFree(heap, 0, data as *mut u8);
+                }
+            }
+        }
+        (list.len() == places.len()).then_some(list.len())
+    }).ok().flatten().unwrap_or(usize::MAX)
+}
+
+/// 상금 함수의 호출 지점용 썽크. 호출 뒤 게임은 rsi(필요한 순위 수)와 목록 길이를 비교해 모자라면 1위 몫까지 전부 안 준다
+/// (`cmp rcx,rsi; setae al`) → 참가 팀이 상금 칸보다 적은 대회는 rsi 를 팀 수로 낮춘다. rsi 는 이 비교 뒤 다시 쓰이지 않고 덮인다.
+fn cup_prize_thunk(target: usize) -> Vec<u8> {
+    let mut code = vec![0x48, 0x83, 0xec, 0x28, 0x48, 0xb8]; // sub rsp,0x28 · mov rax, target
+    code.extend_from_slice(&target.to_le_bytes());
+    code.extend_from_slice(&[
+        0xff, 0xd0,             // call rax
+        0x48, 0x83, 0xc4, 0x28, // add rsp,0x28
+        0x48, 0x39, 0xc6,       // cmp rsi,rax
+        0x48, 0x0f, 0x47, 0xf0, // cmova rsi,rax
+        0xc3,                   // ret
+    ]);
+    code
+}
+
 pub fn reset_rankings() {
+    CUP_PLACES.lock().unwrap_or_else(|error| error.into_inner()).clear();
     RANKINGS.lock().unwrap_or_else(|error| error.into_inner()).clear();
 }
 
@@ -951,6 +1042,17 @@ struct FinalPatch {
 
 static FINAL_PATCH: Mutex<Option<FinalPatch>> = Mutex::new(None);
 
+/// Load the competition record without changing the flags from the group-count
+/// test. Only an empty group list skips the stock membership scan.
+fn cup_group_gate_body(l: &Layout, start: usize, final_lookup: usize) -> Option<[u8; 10]> {
+    let mut code = [0; 10];
+    code[..4].copy_from_slice(&l.panel_cup_group_gate_bytes[5..]);
+    code[4..6].copy_from_slice(&[0x0f, 0x84]);
+    let destination = rel32(start + code.len(), final_lookup)?;
+    code[6..].copy_from_slice(&destination);
+    Some(code)
+}
+
 /// 결승 칸·순위·순위 화면 패치를 한 번 설치한다. 하나라도 바이트가 예상과 다르면 아무것도 바꾸지 않는다.
 pub fn install_final_patches() -> Result<(), String> {
     let mut guard = FINAL_PATCH.lock().unwrap_or_else(|error| error.into_inner());
@@ -977,12 +1079,28 @@ pub fn install_final_patches() -> Result<(), String> {
     if !calls_to(l.rank_core, l.rank_core_calls) || (l.rank_view != 0 && !calls_to(l.rank_view, l.rank_view_calls)) {
         return Err(error());
     }
+    // 국제대회 상금: 호출 뒤가 `nop; mov rcx,[rbp+0x10]; cmp rcx,rsi; setae al` 이어야 rsi 를 낮출 수 있다
+    let prize_hook = l.cup_prize_call != 0;
+    if prize_hook && (!calls_to(l.cup_rank, &[l.cup_prize_call])
+        || read::<11>(base + l.cup_prize_call + 5) != Some([0x90, 0x48, 0x8b, 0x4d, 0x10, 0x48, 0x39, 0xf1, 0x0f, 0x93, 0xc0]))
+    {
+        return Err(error());
+    }
     // 수상 기록 패널: 앞 7바이트 ptr 로드 + `mov <출력>,[rcx+rax*8-8]` (REX 8B modrm(mod=01 rm=100) C1 F8)
     for (site, expected) in [(l.panel_league, l.panel_league_bytes), (l.panel_cup, l.panel_cup_bytes)] {
         let insn = &expected[7..];
         if read::<12>(base + site - 7) != Some(expected) || insn[1] != 0x8b || insn[2] & 0xc7 != 0x44 || insn[3] != 0xc1 || insn[4] != 0xf8 {
             return Err(error());
         }
+    }
+    let group_gate = base + l.panel_cup_group_gate;
+    let final_lookup = base + l.panel_cup_final_lookup;
+    if read::<9>(group_gate - 3) != Some(l.panel_cup_group_gate_bytes)
+        || group_gate >= final_lookup
+        || final_lookup + 0x17 != base + l.panel_cup
+        || read::<7>(final_lookup) != Some([0x49, 0x8b, l.panel_cup_bytes[2] & !0x08, 0x70, 0xff, 0xff, 0xff])
+    {
+        return Err(error());
     }
     // 순위 화면: len 로드 명령(앞 3바이트 지문) · create 호출 지점(있으면)
     let rank_len_ok = l.rank_len_bytes.len() >= 5 && l.rank_body.starts_with(l.rank_len_bytes)
@@ -1030,6 +1148,9 @@ pub fn install_final_patches() -> Result<(), String> {
         let patch = cave(&mut code, site, insn_len, body).ok_or_else(error)?;
         planned.push((site, patch));
     }
+    let group_check = cup_group_gate_body(l, page + code.len(), final_lookup).ok_or_else(error)?;
+    let patch = cave(&mut code, l.panel_cup_group_gate, 6, &group_check).ok_or_else(error)?;
+    planned.push((l.panel_cup_group_gate, patch));
     for (target, calls) in [(l.rank_core, l.rank_core_calls), (l.rank_view, l.rank_view_calls)] {
         if target == 0 {
             continue;
@@ -1041,6 +1162,14 @@ pub fn install_final_patches() -> Result<(), String> {
             let rel = rel32(base + site + 5, start).ok_or_else(error)?;
             planned.push((site, vec![0xe8, rel[0], rel[1], rel[2], rel[3]]));
         }
+    }
+    if prize_hook {
+        CUP_RANK_ORIGINAL.store(base + l.cup_rank, std::sync::atomic::Ordering::Release);
+        while code.len() % 16 != 0 { code.push(0xcc); }
+        let start = page + code.len();
+        code.extend(cup_prize_thunk(cup_ranked as *const () as usize));
+        let rel = rel32(base + l.cup_prize_call + 5, start).ok_or_else(error)?;
+        planned.push((l.cup_prize_call, vec![0xe8, rel[0], rel[1], rel[2], rel[3]]));
     }
     if selection_hook {
         while code.len() % 16 != 0 { code.push(0xcc); }
@@ -1090,6 +1219,62 @@ pub fn unload_final_patches() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn short_cup_lists_are_filled_without_reordering_the_game() {
+        // 4팀 싱글(3경기): 게임은 4팀까지만 → 참가 팀이 4팀뿐이면 그대로, 8팀 조별이면 5~8위를 붙인다
+        assert_eq!(fill_cup_list(&[1, 2, 4, 3], &[1, 2, 3, 4]), Some(vec![1, 2, 4, 3]));
+        assert_eq!(fill_cup_list(&[1, 2, 4, 3], &[1, 2, 3, 4, 5, 6, 7, 8]), Some(vec![1, 2, 4, 3, 5, 6, 7, 8]));
+        // 더블 엘리미네이션: 아직 안 떨어진 경기의 패자가 섞여 두 번 나온 팀
+        assert_eq!(fill_cup_list(&[1, 2, 3, 4, 2, 3], &[1, 2, 3, 4, 5, 6]), Some(vec![1, 2, 3, 4, 5, 6]));
+        assert_eq!(fill_cup_list(&[1, 2], &(1..=12).collect::<Vec<_>>()).unwrap().len(), 8);
+        // 우승·준우승이 다르거나 모르는 팀이 있거나 아직 안 끝났으면 손대지 않는다
+        assert_eq!(fill_cup_list(&[2, 1, 3], &[1, 2, 3]), None);
+        assert_eq!(fill_cup_list(&[1, 2, 9], &[1, 2, 3]), None);
+        assert_eq!(fill_cup_list(&[], &[1, 2, 3]), None);
+    }
+
+    /// 썽크 → cup_ranked → 가짜 게임 함수까지 실제로 돌려 목록과 rsi(필요한 순위 수)를 본다
+    #[test]
+    fn cup_prize_call_gets_a_full_list_and_a_reachable_requirement() {
+        extern "system" fn stock(out: *mut [usize; 3], _: usize, teams: usize) -> usize {
+            unsafe {
+                let data = HeapAlloc(GetProcessHeap(), 0, teams * 8).cast::<usize>();
+                for i in 0..teams { data.add(i).write(i + 1); }
+                *out = [teams, data as usize, teams];
+            }
+            out as usize
+        }
+        CUP_RANK_ORIGINAL.store(stock as *const () as usize, std::sync::atomic::Ordering::Release);
+        let page = unsafe { VirtualAlloc(0, 4096, 0x3000, 0x04) };
+        assert_ne!(page, 0);
+        // fn(out, tc, teams, need) -> need': push rsi; mov rsi,r9; call thunk; mov rax,rsi; pop rsi; ret
+        let mut code = vec![0x56, 0x4c, 0x89, 0xce, 0xe8, 5, 0, 0, 0, 0x48, 0x89, 0xf0, 0x5e, 0xc3];
+        code.extend(cup_prize_thunk(cup_ranked as *const () as usize));
+        let call: extern "system" fn(*mut [usize; 3], usize, usize, usize) -> usize = unsafe {
+            ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len());
+            let mut old = 0;
+            assert_ne!(VirtualProtect(page, 4096, 0x20, &mut old), 0);
+            FlushInstructionCache(GetCurrentProcess(), page, code.len());
+            mem::transmute(page)
+        };
+        let run = |id: usize, teams: usize| {
+            let mut record = [0u8; 0xc0];
+            record[0xa8..0xb0].copy_from_slice(&id.to_le_bytes());
+            let mut out = [0usize; 3];
+            let need = call(&mut out, record.as_ptr() as usize, teams, 5);
+            let list = unsafe { std::slice::from_raw_parts(out[1] as *const usize, out[2]).to_vec() };
+            unsafe { HeapFree(GetProcessHeap(), 0, out[1] as *mut u8); }
+            (list, need)
+        };
+        publish_cup_places(900_001, vec![1, 2, 3, 4]);
+        publish_cup_places(900_002, vec![1, 2, 3, 4, 7, 6, 5]);
+        assert_eq!(run(900_001, 4), (vec![1, 2, 3, 4], 4)); // 4팀 대회: 필요한 순위 수를 4로
+        assert_eq!(run(900_002, 4), (vec![1, 2, 3, 4, 7, 6, 5], 5)); // 7팀 대회: 5위까지 채움
+        assert_eq!(run(900_003, 4), (vec![1, 2, 3, 4], 5)); // 모드가 안 바꾼 대회: 그대로
+        reset_rankings();
+        unsafe { VirtualFree(page, 0, 0x8000); }
+    }
+
     /// ★0.8.0(12-09) Layout 필드 재구성(season_bytes/season_body · rank_len_pre/rank_len_bytes/rank_body) 뒤에도
     /// 0.7.4 동결 표가 v0.2.15 판이 코드 안 상수로 만들던 바이트와 같은지(0.7.4 회귀 방지).
     #[test]
@@ -1114,6 +1299,47 @@ mod tests {
             assert!(l.rank_len_bytes.len() >= 5 && l.rank_body.starts_with(l.rank_len_bytes));
             assert_eq!(l.season_body.last().map(|_| l.season_bytes[4..].len()), Some(5));
             assert_eq!(l.rank_view_calls.is_empty(), l.rank_view == 0);
+        }
+    }
+
+    #[test]
+    fn cup_awards_use_the_final_when_there_are_no_groups() {
+        for layout in &LAYOUTS {
+            let page = unsafe { VirtualAlloc(0, 4096, 0x3000, 0x04) };
+            assert_ne!(page, 0);
+            let old_engine = layout.stamp == 0x6b065ac0;
+            let mut code = if old_engine {
+                // push r14; push r13; mov r14,rdx
+                vec![0x41, 0x56, 0x41, 0x55, 0x49, 0x89, 0xd6]
+            } else {
+                // push rbx; push r15; mov rbx,rdx
+                vec![0x53, 0x41, 0x57, 0x48, 0x89, 0xd3]
+            };
+            // RAX contributes a fixed bucket displacement; RCX is the group count.
+            code.extend_from_slice(&[0x31, 0xc0, 0x48, 0x85, 0xc9]);
+            let empty_groups = page + 96;
+            code.extend_from_slice(&cup_group_gate_body(layout, page + code.len(), empty_groups).unwrap());
+            let record_to_result = if old_engine { [0x4c, 0x89, 0xe8] } else { [0x4c, 0x89, 0xf8] };
+            let return_to_caller: &[u8] = if old_engine { &[0x41, 0x5d, 0x41, 0x5e, 0xc3] } else { &[0x41, 0x5f, 0x5b, 0xc3] };
+            // The fallthrough represents the stock group scan.
+            code.extend_from_slice(&record_to_result);
+            code.extend_from_slice(&[0x48, 0xff, 0xc0]);
+            code.extend_from_slice(return_to_caller);
+            code.resize(96, 0xcc);
+            code.extend_from_slice(&record_to_result);
+            code.extend_from_slice(return_to_caller);
+            let (empty, grouped) = unsafe {
+                ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len());
+                let mut protection = 0;
+                assert_ne!(VirtualProtect(page, 4096, 0x20, &mut protection), 0);
+                FlushInstructionCache(GetCurrentProcess(), page, code.len());
+                let lookup: extern "system" fn(usize, usize) -> usize = mem::transmute(page);
+                let results = (lookup(0, 0x1000), lookup(2, 0x1000));
+                VirtualFree(page, 0, 0x8000);
+                results
+            };
+            assert_eq!(empty, 0x1000);
+            assert_eq!(grouped, 0x1001);
         }
     }
 
