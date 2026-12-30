@@ -3,7 +3,8 @@
 //!   게임은 시야판을 매 틱 새로 만들지 않고 증분만 하므로(유닛이 칸에 들어오면 +1 · 나가면 −1) 우리 몫과 섞이지 않는다.
 //!   개체 시야 상태(보임/모름)는 게임 build_visible_map 이 이 판으로 다시 계산 → 양 팀 AI 가 저절로 와드 시야를 쓴다.
 //!   부시 규칙도 캐시 그대로(부시 안 와드 = 그 부시 + 바깥 · 부시 밖 와드 = 부시 안 못 봄).
-//! 0.8.0 근거(정적 디스어셈 · 0x1ba8340~0x1ba83be remove 경로):
+//! 0.8.1(2026-12-30): 시야 구조체 = World+0x2c0. 비트판 +0(16B 보폭 × 15 · 편 8B) · 시야판 World+0xda0 · 칸 유닛 수 World+0x29c0 · 칸 목록 = World+0xef30 지도 묶음(게임 0x18a6450).
+//! 아래 0.8.0 배치는 옛 기록. 0.8.0 근거(정적 디스어셈 · 0x1ba8340~0x1ba83be remove 경로):
 //!   시야판 World+0x10ba0 i32[2][30][30](side*0xe10 + y*0x78 + x*4) · 칸 유닛 수 World+0x127c0(같은 배치)
 //!   캐시 World+0xb280 [[Vec<(u64 x,u64 y)>;30];30](원소 0x18 = {cap, ptr@+8, len@+0x10} · 행 0x2d0)
 //! 판단 = 그 팀이 아는 것만(적 실제 위치 X · 시야로 본 마지막 위치·틱만). 용도:
@@ -14,8 +15,9 @@
 use crate::lab::Sim;
 use std::fmt::Write;
 
-const VIS: usize = 0x10ba0;
-const CACHE: usize = 0xb280;
+const VIS: usize = 0xda0; // 0.8.1
+const VISBITS: usize = 0x2c0;
+const GEO: usize = 0xef30;
 const CELL: i64 = 32000;
 const WHY: [&str; 4] = ["bush", "gank", "obj", "split"];
 
@@ -29,10 +31,10 @@ struct Ward { team: usize, cell: usize, until: usize, why: usize, owner: usize, 
 
 // ── 미니언 와드(12-10 시험 · LAB_WARDS_MINION=1) — 와드를 「움직이지 않는 미니언」 개체로 세운다 ──
 // 함수·오프셋 = 0.8.0 정식(tfm2_cannon_minion src\game.rs · MIG manifest tfm2_inhibitor 「ver 0.8.0」 값과 같음)
-const RVA_ENTITY_CLONE: usize = 0x1c52a30; // <Entity as Clone>::clone(out, &src)
-const RVA_ADD_ENTITY: usize = 0x1c02750;   // World::add_entity(World, &mut Entity /*move*/) -> id
-const W_DENSE_PTR: usize = 0x800; const W_DENSE_LEN: usize = 0x808; const ENT_STRIDE: usize = 0x788;
-const E_TEAM: usize = 0x8; const E_KIND: usize = 0xC8; const E_MN_GOLD: usize = 0x110; const E_HP: usize = 0x6F0;
+const RVA_ENTITY_CLONE: usize = 0x1e95480; // <Entity as Clone>::clone(out, &src)
+const RVA_ADD_ENTITY: usize = 0x1e4e040;   // World::add_entity(World, &mut Entity /*move*/) -> id
+const W_DENSE_PTR: usize = 0xf0a8; const W_DENSE_LEN: usize = 0xf0b0; const ENT_STRIDE: usize = 0x7c0;
+const E_TEAM: usize = 0x20; const E_KIND: usize = 0x378; const E_MN_GOLD: usize = 0x3c8; const E_HP: usize = 0x10;
 const KIND_MINION: u32 = 3;
 const M_OK: usize = 0; const M_FAIL: usize = 1; const M_DEAD: usize = 2; const M_DRIFT: usize = 3; const M_KILLFAIL: usize = 4; const M_VISOK: usize = 5; const M_VISBAD: usize = 6;
 
@@ -166,7 +168,9 @@ impl Eng {
         for k in 0..self.wview[cell].len() {
             let v = self.wview[cell][k];
             // 미니언 와드면 시야는 게임이 그 개체로 처리한다 → 시야판엔 쓰지 않고 집계 장부(wgrid)만
-            if !self.minion { let p = (w + VIS + side * 0xe10 + (v / 30) * 0x78 + (v % 30) * 4) as *mut i32; *p += d; }
+            if !self.minion { let p = (w + VIS + side * 0xe10 + (v / 30) * 0x78 + (v % 30) * 4) as *mut i32; let was = *p > 0; *p += d;
+                // 0.8.1: 보임 판정은 집계판이 아니라 비트판(집계 > 0)으로 한다 → 0 을 넘나들면 비트도 뒤집는다(게임 0x18a6450 과 같음)
+                if (*p > 0) != was { *((w + VISBITS + (v / 64) * 16 + side * 8) as *mut u64) ^= 1u64 << (v % 64); } }
             let g = &mut self.wgrid[side][v]; *g = if d > 0 { *g + 1 } else { g.saturating_sub(1) };
         }
     }
@@ -176,16 +180,19 @@ impl Eng {
         // 선수 개체가 다 생긴 뒤에 시작(첫 틱 전엔 0)
         if ps.iter().any(|h| sm.ent(*h) == 0) { return false; }
         // 캐시 읽기(정적 · 맵 생성 때 1회 만들어진 것)
+        // 0.8.1: 칸 목록 = 지도 묶음(World+0xef30 이 가리킴)의 끝 위치표 +0x18/+0x20(u32) · 칸 번호표 +0x30/+0x38(u16 = y*30+x)
         let mut cache = vec![vec![]; 900];
+        let g = crate::read_word(w + GEO).unwrap_or(0);
+        let f = |o: usize| crate::read_word(g + o).unwrap_or(0);
+        let (ep, en, lp, ln) = if g >= 0x10000 { (f(0x18), f(0x20), f(0x30), f(0x38)) } else { (0, 0, 0, 0) };
+        if en != 900 || ep < 0x10000 || lp < 0x10000 || ln > 900 * 200 { println!("LAB 와드 FAIL 지도 묶음 칸 수={en} 목록={ln}"); return false; }
         for c in 0..900 {
-            let (x, y) = (c % 30, c / 30);
-            let e = w + CACHE + y * 0x2d0 + x * 0x18;
-            let (ptr, len) = (crate::read_word(e + 8).unwrap_or(0), crate::read_word(e + 0x10).unwrap_or(usize::MAX));
-            if len > 200 || (len > 0 && ptr < 0x10000) { println!("LAB 와드 FAIL 캐시 칸 {c} len={len}"); return false; }
-            for k in 0..len {
-                let (vx, vy) = (crate::read_word(ptr + k * 16).unwrap_or(99), crate::read_word(ptr + k * 16 + 8).unwrap_or(99));
-                if vx >= 30 || vy >= 30 { println!("LAB 와드 FAIL 캐시 원소 {c}/{k}"); return false; }
-                cache[c].push(vy * 30 + vx);
+            let (a, b) = (if c == 0 { 0 } else { crate::rd::<u32>(ep + (c - 1) * 4) as usize }, crate::rd::<u32>(ep + c * 4) as usize);
+            if a > b || b > ln || b - a > 200 { println!("LAB 와드 FAIL 캐시 칸 {c} {a}..{b}"); return false; }
+            for k in a..b {
+                let v = crate::rd::<u16>(lp + k * 2) as usize;
+                if v >= 900 { println!("LAB 와드 FAIL 캐시 원소 {c}/{k}"); return false; }
+                cache[c].push(v);
             }
         }
         self.cache = cache;
@@ -398,8 +405,8 @@ pub unsafe fn tick(eng: &mut Eng, sm: &Sim, ps: &[u64], t: usize, out: &mut Stri
                     // 진단: 원시 개체(+0x6E0/+0x6E8 좌표가 같은 것)의 버프 이름들 · HP
                     let mut names = vec![];
                     if let (Some(p), Some(nn)) = (crate::read_word(w + W_DENSE_PTR), crate::read_word(w + W_DENSE_LEN)) {
-                        for q in 0..nn.min(100_000) { let e = p + q * ENT_STRIDE; if crate::rd::<u64>(e + 0x6E0) == x && crate::rd::<u64>(e + 0x6E8) == y && crate::rd::<u32>(e + E_KIND) == KIND_MINION {
-                            let (bp, bl) = (crate::rd::<usize>(e + 0x350), crate::rd::<usize>(e + 0x358));
+                        for q in 0..nn.min(100_000) { let e = p + q * ENT_STRIDE; if crate::rd::<u64>(e) == x && crate::rd::<u64>(e + 8) == y && crate::rd::<u32>(e + E_KIND) == KIND_MINION {
+                            let (bp, bl) = (crate::rd::<usize>(e + 0x130), crate::rd::<usize>(e + 0x138));
                             for z in 0..bl.min(16) { let r = bp + z * 0x120; let ln = crate::rd::<u32>(r).min(60) as usize; names.push(String::from_utf8_lossy(std::slice::from_raw_parts((r + 4) as *const u8, ln)).into_owned()); } } }
                     }
                     let _ = writeln!(out, "{{\"t\":\"wardmdbg\",\"tick\":{t},\"h\":{h},\"age\":{age},\"pos\":[{x},{y}],\"ctr\":[{cx},{cy}],\"hp\":{:?},\"buffs\":{:?}}}", sm.hp(h), names);

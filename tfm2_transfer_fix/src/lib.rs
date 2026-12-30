@@ -42,37 +42,35 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MOD_ID: &str = "tfm2_transfer_fix";
 const CFG_NAME: &str = "tfm2_transfer_fix.cfg";
 const LOG_NAME: &str = "tfm2_transfer_fix.txt";
-const GAME_VER: &str = "0.8.0";
+const GAME_VER: &str = "0.8.1";
 
-// ── ① s 식 (0.8.0 · 함수 0x1903140 · ★c 레지스터가 0.8.0b xmm7 → 0.8.0 xmm6 으로 되돌아감: c 로드 접두·maxsd 바이트 갱신) ──
-const RVA_S_MAX: usize = 0x1903675;                               // maxsd xmm0, xmm6  (s 하한)
+// ── ① s 식 (0.8.1 · 함수 0x174eee0 — 0.8.0 0x1903150 이 다시 짜임: 식은 그대로, 표본 정렬은 캐시 함수 0x17943c0 로, 기본값은 즉값으로 · ★c 레지스터가 0.8.0b xmm7 → 0.8.0 xmm6 으로 되돌아감: c 로드 접두·maxsd 바이트 갱신) ──
+const RVA_S_MAX: usize = 0x174f283;                               // maxsd xmm0, xmm6  (s 하한)
 const ORIG_S_MAX: [u8; 4] = [0xf2, 0x0f, 0x5f, 0xc6];            // 0.7.4 c6(xmm6) → 0.8.0b c7(xmm7) → 0.8.0 c6(xmm6)
 const NOP4: [u8; 4] = [0x0f, 0x1f, 0x40, 0x00];                   // nop dword [rax+0]
 
 /// rip-rel 상수 로드 재지향 지점. 명령 = prefix(4B) + disp32, 길이 8B.
 struct RipSite { name: &'static str, rva: usize, prefix: [u8; 4], old_tgt: usize, old_val: f64, slot: usize }
-const RIP_SITES: [RipSite; 5] = [
+const RIP_SITES: [RipSite; 2] = [
     // movsd xmm6,[c]          — s 식의 c (0.95)  (접두 0.7.4 f2 0f 10 35 → 0.8.0b f2 0f 10 3d → 0.8.0 f2 0f 10 35)
-    RipSite { name: "s.c",    rva: 0x190366d, prefix: [0xf2, 0x0f, 0x10, 0x35], old_tgt: 0x48e7080, old_val: 0.95,  slot: SLOT_C },
+    RipSite { name: "s.c",    rva: 0x174f27b, prefix: [0xf2, 0x0f, 0x10, 0x35], old_tgt: 0x49b8d00, old_val: 0.95,  slot: SLOT_C },
     // addsd xmm0,[-c]         — s 식의 −c (−0.95)
-    RipSite { name: "s.-c",   rva: 0x1903679, prefix: [0xf2, 0x0f, 0x58, 0x05], old_tgt: 0x4909938, old_val: -0.95, slot: SLOT_NEGC },
-    // movsd xmm0,[0.95]       — 비교 표본 없음 기본값 ①
-    RipSite { name: "s.def1", rva: 0x19035de, prefix: [0xf2, 0x0f, 0x10, 0x05], old_tgt: 0x48e7080, old_val: 0.95,  slot: SLOT_DEF },
-    // movsd xmm0,[0.95]       — 비교 표본 없음 기본값 ②
-    RipSite { name: "s.def2", rva: 0x1903606, prefix: [0xf2, 0x0f, 0x10, 0x05], old_tgt: 0x48e7080, old_val: 0.95,  slot: SLOT_DEF },
-    // movapd xmm0,[{0.95,0}]  — 기본값 ③ (16B 정렬 읽기 → 슬롯도 16B 정렬)
-    RipSite { name: "s.def3", rva: 0x19037cc, prefix: [0x66, 0x0f, 0x28, 0x05], old_tgt: 0x4910b50, old_val: 0.95,  slot: SLOT_DEF },
+    RipSite { name: "s.-c",   rva: 0x174f287, prefix: [0xf2, 0x0f, 0x58, 0x05], old_tgt: 0x4b10950, old_val: -0.95, slot: SLOT_NEGC },
 ];
 
-// ── ② 배율 함수 입구 (0.8.0b · 0.7.2~0.7.4 와 진입 16B 동일) ──
-const RVA_P_FN: usize = 0x16840f0;
+/// 비교 표본이 없을 때의 기본값(0.8.1~): 게임이 상수 칸 대신 `movabs rax, 0.95` 즉값으로 싣는다(옛 로드 3곳이 한 곳으로 합쳐짐).
+/// 명령 = 접두 2B + f64 8B. 즉값 8B 만 바꾼다.
+const RVA_S_DEF_IMM: usize = 0x174f1f5;
+const PRE_S_DEF_IMM: [u8; 2] = [0x48, 0xb8];
+
+// ── ② 배율 함수 입구 (0.8.1 · 0.7.2~0.8.0 과 본문 동일) ──
+const RVA_P_FN: usize = 0x22331a0;
 const ORIG_P_FN: [u8; 9] = [0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x48]; // push r14/rsi/rdi/rbx ; sub rsp,0x48
 const STOLEN: usize = 5;                                                           // 위 push 4개 = 위치 무관 명령
 
 // ── 우리 페이지(엑스 이미지 ±2GB 안 RWX 4KB) 배치 ──
 const SLOT_C: usize = 0x00;      // f64 c
 const SLOT_NEGC: usize = 0x08;   // f64 −c
-const SLOT_DEF: usize = 0x10;    // f64 기본 s, +0x18 = 0.0 (movapd 용 16B)
 const SLOT_PLO: usize = 0x20;    // f64 P 하한
 const SLOT_PHI: usize = 0x28;    // f64 P 상한
 const SLOT_RAWMIN: usize = 0x30; // f64 원래 P 최솟값(통계)
@@ -142,7 +140,7 @@ impl Default for Cfg {
 }
 
 const CFG_TEMPLATE: &str = "\
-# tfm2_transfer_fix 설정 (게임 0.8.0)
+# tfm2_transfer_fix 설정 (게임 0.8.1)
 # 형식: 키 = 값   (# 로 시작하는 줄은 무시. 고친 뒤 게임을 다시 켜야 적용)
 
 # ① AI 판매 호가 하한 제거 (1 = 켬, 0 = 끔)
@@ -251,6 +249,19 @@ unsafe fn patch_fixed(base: usize, rva: usize, orig: &[u8], new: &[u8]) -> Resul
     if cur != orig { return Err(format!("바이트 불일치 @0x{:x} cur={:02x?} want={:02x?} (RVA stale?)", rva, cur, orig)); }
     write_code(site, new)?;
     Ok("적용".into())
+}
+
+/// movabs 즉값(f64) 바꾸기. 원래 값이 아니면(다른 모드가 먼저 바꿨으면) 건너뛴다.
+unsafe fn patch_def_imm(base: usize, v: f64) -> Result<String, String> {
+    let site = base.wrapping_add(RVA_S_DEF_IMM);
+    if !readable(site, 10) { return Err(format!("읽기 불가 @0x{:x}", RVA_S_DEF_IMM)); }
+    let cur = core::slice::from_raw_parts(site as *const u8, 10).to_vec();
+    if cur[..2] != PRE_S_DEF_IMM { return Err(format!("명령 불일치 @0x{:x} cur={:02x?} (RVA stale?)", RVA_S_DEF_IMM, cur)); }
+    let old = f64::from_le_bytes([cur[2], cur[3], cur[4], cur[5], cur[6], cur[7], cur[8], cur[9]]);
+    if old == v { return Ok("이미 적용됨".into()); }
+    if old != 0.95 { return Err(format!("원래 값이 아님({}) — 다른 모드가 이미 바꿈, 그쪽 값 사용", old)); }
+    write_code(site + 2, &v.to_le_bytes())?;
+    Ok(format!("적용 0.95 → {}", v))
 }
 
 /// rip-rel 상수 로드의 disp32 를 우리 슬롯으로 돌린다. 3중 대조(prefix · 원 대상 RVA · 원 상수 값).
@@ -376,7 +387,6 @@ fn init(host: &StableHost) -> StableMod {
         // 슬롯 초기화
         let wf = |off: usize, v: f64| core::ptr::write_unaligned((page + off) as *mut f64, v);
         wf(SLOT_C, cfg.spread_c); wf(SLOT_NEGC, -cfg.spread_c);
-        wf(SLOT_DEF, cfg.spread_default); wf(SLOT_DEF + 8, 0.0);
         wf(SLOT_PLO, cfg.mult_min); wf(SLOT_PHI, cfg.mult_max);
         wf(SLOT_RAWMIN, f64::INFINITY); wf(SLOT_RAWMAX, f64::NEG_INFINITY);
 
@@ -385,6 +395,7 @@ fn init(host: &StableHost) -> StableMod {
             for s in RIP_SITES.iter() {
                 results.push((format!("①{}", s.name), redirect(base, page, s)));
             }
+            results.push(("①s.def(표본 없음)".into(), patch_def_imm(base, cfg.spread_default)));
         }
         // ② 훅은 통계를 위해 제한이 꺼져 있어도 설치한다(clamp 코드만 빠짐).
         results.push(("②배율 훅".into(), hook_p_fn(base, page, cfg.mult_clamp, cfg.mult_clamp && cfg.mult_min > 0.0)));

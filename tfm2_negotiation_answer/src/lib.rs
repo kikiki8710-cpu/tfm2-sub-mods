@@ -1,8 +1,9 @@
-// tfm2_negotiation_answer (협상 답지) — 선수 연봉·이적료 협상의 「수락선」을 그대로 보여 준다 (v0.1.0 · 게임 0.8.0)
+// tfm2_negotiation_answer (협상 답지) — 선수 연봉·이적료 협상의 「수락선」을 그대로 보여 준다 (v0.1.8 · 게임 0.8.1)
 // =====================================================================================
 // 근거(정적 RE · 0.8.0b 분석 → 0.8.0 정식 RVA · 2026-12-11 · 런타임 미검증):
 //   REPORT\tfm2_negotiation_answer\RE\2026-12-11_0.8.0_연봉_수락선_UI범위.md
 //   REPORT\tfm2_negotiation_answer\RE\2026-12-11_0.8.0_이적료_바닥가_수락선.md
+//   0.8.1 재핀·계산식 대조(식 변경 없음) = REPORT\tfm2_negotiation_answer\RE\2026-12-30_0.8.1-마이그.md · 아래 머리말의 주소는 0.8.0 기준(현행 = 상수)
 //
 // [1] 연봉 — 선수 응답 판정(0x1dd0250)의 첫 분기 = 「제안(주급×52 + 인센티브 기대가치) ≥ 요구액」 이면 수락.
 //     요구액 = 0x1dcda10(out, db, market, athlete, team*, 위상, 연수) 의 out+0x38 그대로.
@@ -37,44 +38,46 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MOD_ID: &str = "tfm2_negotiation_answer";
 const CFG_NAME: &str = "tfm2_negotiation_answer.cfg";
 const LOG_NAME: &str = "tfm2_negotiation_answer.txt";
-const GAME_VER: &str = "0.8.0";
+const GAME_VER: &str = "0.8.1";
 
 mod lang;
 mod currency;
 use lang::l;
 
-// ── 게임 지점 (0.8.0 정식 · exe sha256 7AA5B130… · 2026-12-11) ──
+// ── 게임 지점 (0.8.1 · exe sha256 A4E81ECF… · 2026-12-30) ──
 const PUSH8_A: [u8; 12] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53]; // push r15…rbx (rbp 가 7번째)
 const PUSH8_B: [u8; 12] = [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53]; // push rbp, r15…rbx
-const RVA_DEMAND: usize = 0x1dcda10;   // 선수 연간 요구액 (out, db, market, athlete, team*, status, years) → out+0x38
-const RVA_WIDTH: usize = 0x30e9bb0;    // 연봉·이적료 표시 범위 폭 w : (db, team_id, athlete*) → f64
-const RVA_PRODUCER: usize = 0x30f39c0; // 협상 정보 서버 생산자 : (out 0x68B, db, RosterIndex, 유저팀 id 목록, len, 내 팀 id, 선수 id)
-const RVA_FLOOR: usize = 0x1852a90;    // 판매 바닥가 Option<f64> : (RosterIndex, db, market, 판매팀 id, 선수 id, 구매팀 id) → rax=1, xmm0
-const RVA_FIRM_CMP: usize = 0x309edf4; // 클라: ucomisd xmm0,xmm1 ; jae → deal_firm
-const ORIG_FIRM_CMP: [u8; 8] = [0x66, 0x0f, 0x2e, 0xc1, 0x73, 0x1a, 0x31, 0xc0];
+const RVA_DEMAND: usize = 0x22985c0;   // 선수 연간 요구액 (out, db, market, athlete, team*, status, years) → out+0x38
+const RVA_WIDTH: usize = 0x39aa1a0;    // 연봉·이적료 표시 범위 폭 w : (db, team_id, athlete*) → f64
+const RVA_PRODUCER: usize = 0x39b3980; // 협상 정보 서버 생산자 : (out 0x88B, db, RosterIndex, 유저팀 id 목록, len, 내 팀 id, 선수 id)
+const RVA_FLOOR: usize = 0x1d55ad0;    // 판매 바닥가 Option<f64> : (RosterIndex, db, market, 판매팀 id, 선수 id, 구매팀 id) → rax=1, xmm0
+const RVA_FIRM_CMP: usize = 0x2b6891a; // 클라: ucomisd xmm8(하한), xmm0(중앙×0.95) ; jae → deal_firm  (0.8.1: 창 함수에서 안내 판정 함수 0x2b68320 으로 분리)
+const ORIG_FIRM_CMP: [u8; 10] = [0x66, 0x44, 0x0f, 0x2e, 0xc0, 0x73, 0x79, 0x45, 0x31, 0xed];
+const FIRM_JAE: usize = 5;             // 위 바이트 안 jae 자리
 const OUT_DEMAND: usize = 0x38;
 
-// ── 구조체 오프셋 (0.8.0) ──
+// ── 구조체 오프셋 (0.8.1 — 선수·팀·서류 칸은 0.8.0 그대로, DB 시장·생산자 out 만 이동) ──
 const ATH_CONTRACT_TAG: usize = 0x548; // i64, −1 = 무계약(FA)
 const ATH_TREQ_PTR: usize = 0x568;     // 이적 요청 Vec ptr (64B 행)
 const ATH_TREQ_LEN: usize = 0x570;
 const ATH_CONTRACT_TEAM: usize = 0x590;// u64 계약 팀 id
 const ATH_ID: usize = 0x748;           // u64 선수 id
 const TEAM_ID: usize = 0x610;          // u64 팀 id
-const DB_MARKET: usize = 0x18b90;      // 시장 (db + )
+const DB_MARKET: usize = 0x19328;      // 시장 (db + ) (0.8.0 0x18b90)
 const ROW_DOCS_PTR: usize = 0x08; const ROW_DOCS_LEN: usize = 0x10; const ROW_TEAM: usize = 0x18; const ROW_SIZE: usize = 0x40;
-const DOC_FEE: usize = 0x18; const DOC_DRAFT: usize = 0x24; const DOC_SIDE: usize = 0x25; const DOC_SIZE: usize = 0x28;
-// 생산자 out
+const DOC_FEE: usize = 0x18; const DOC_DRAFT: usize = 0x24; const DOC_SIDE: usize = 0x25; const DOC_FINAL: usize = 0x26; const DOC_SIZE: usize = 0x28;
+// 생산자 out — 0.8.1 이 +0x48 에 「1~5년 최저 연봉」 목록(0x20B)을 끼워 연봉 하·중·상이 +0x68/+0x70/+0x78 로 밀림(0.8.0 +0x48/50/58)
+const OUT_SIZE: usize = 0x88;
 const O_FEE_TAG: usize = 0x00; const O_FEE_LO: usize = 0x08; const O_FEE_MID: usize = 0x10; const O_FEE_HI: usize = 0x18;
 const O_DEAL_TAG: usize = 0x30; const O_DEAL_LO: usize = 0x38; const O_DEAL_HI: usize = 0x40;
-const O_SAL_MID: usize = 0x50;
+const O_SAL_MID: usize = 0x70;
 
 type DemandFn = unsafe extern "win64" fn(usize, usize, usize, usize, usize, usize, usize) -> usize;
 type WidthFn = unsafe extern "win64" fn(usize, usize, usize) -> f64;
 type ProducerFn = unsafe extern "win64" fn(usize, usize, usize, usize, usize, usize, usize, usize, usize) -> usize;
 type VWrapFn = unsafe extern "win64" fn(usize, usize, usize, usize, usize) -> f64;
-const RVA_VWRAP: usize = 0x1dcdd70;   // 연봉 환산 x = 주급×52 + 보너스 V (0.8.0 정식 · RE 12-11)
-const PRO_VWRAP: [u8; 12] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83];
+const RVA_VWRAP: usize = 0x2298920;   // 연봉 환산 x = 주급×52 + 보너스 V (0.8.1: V 본체가 이 안에 인라인 · 식 동일)
+const PRO_VWRAP: [u8; 12] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81];
 static P_VWRAP: AtomicUsize = AtomicUsize::new(0);
 
 static T_DEMAND: AtomicUsize = AtomicUsize::new(0);
@@ -149,7 +152,7 @@ impl Default for Cfg {
 }
 const CFG_TEMPLATE: &str = "\
 # ============================================================================
-#  협상 답지 설정 (tfm2_negotiation_answer · 게임 0.8.0)
+#  협상 답지 설정 (tfm2_negotiation_answer · 게임 0.8.1)
 # ============================================================================
 #  형식: 키 = 값    # 로 시작하는 줄은 무시합니다.
 #  고친 뒤 게임을 다시 켜야 적용됩니다. 이 파일을 지우면 다음 실행 때 기본값으로 다시 만들어집니다.
@@ -221,7 +224,7 @@ static TABLE_SEQ: AtomicU64 = AtomicU64::new(0);
 /// 선수 id → 이적료 답(이번 제안 수락선 + 거절될 때마다 이어질 수락선 + 바닥가). 2차 이후 창은 게임이
 /// 「예상 이적료」 줄을 안 그리므로(1호기 12-11) 클라 패널로 보여 준다.
 #[derive(Clone)]
-struct FeeInfo { chain: Vec<f64>, f: f64, n: u64, seq: u64 }
+struct FeeInfo { chain: Vec<f64>, f: f64, n: u64, fin: bool, seq: u64 }
 static FEES: Mutex<Option<HashMap<u64, FeeInfo>>> = Mutex::new(None);
 /// 선수 id → 창에서 지금 고른 (위상 0..5, 연수 index 0..5). 게임 협상 정보 생산자가 요구액 함수를 부를 때 넘긴 값
 /// (클라 드롭다운 index 는 목록 구성이 창마다 달라 위상으로 못 쓴다 — 1호기 12-11: sel 2 가 주전일 때도 주요일 때도 있음)
@@ -231,10 +234,10 @@ static S_SEL: AtomicU64 = AtomicU64::new(0);
 // 요구액 함수 관찰 기록(스레드별 링) — 같은 스레드에서 게임이 방금 넘긴 athlete*·team*·market 을 찾는다
 #[derive(Clone, Copy)]
 struct Rec { db: usize, market: usize, ath: usize, team: usize, st: usize, yrs: usize, v: f64 }
-const RING: usize = 8;
+const RING: usize = 16;   // 0.8.1 생산자는 한 번에 요구액을 6번 부른다(지금 조건 1 + 1~5년 5)
 thread_local! {
     static RECS: Cell<[Rec; RING]> = const { Cell::new([Rec { db: 0, market: 0, ath: 0, team: 0, st: 9, yrs: 0, v: 0.0 }; RING]) };
-    static REC_I: Cell<usize> = const { Cell::new(0) };
+    static REC_I: Cell<usize> = const { Cell::new(0) };   // 지금까지 적은 기록 수(링 자리 = % RING)
     static IN_TABLE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -243,7 +246,7 @@ unsafe extern "win64" fn demand_detour(out: usize, db: usize, market: usize, ath
     let r = tr(out, db, market, ath, team, st, yrs);
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if IN_TABLE.with(|c| c.get()) { return; }
-        let i = REC_I.with(|c| { let i = c.get(); c.set((i + 1) % RING); i });
+        let i = REC_I.with(|c| { let i = c.get(); c.set(i.wrapping_add(1)); i % RING });
         let v = if readable(out, OUT_DEMAND + 8) { rd_f64(out + OUT_DEMAND) } else { f64::NAN };
         // 위상·연수는 작은 정수 인자라 스택 슬롯의 위쪽 바이트가 쓰레기일 수 있다(1호기 12-11: yrs 0x1aa1ced0001 → 선택 못 읽음) → 아래 바이트만
         RECS.with(|c| { let mut a = c.get(); a[i] = Rec { db, market, ath, team, st: st & 0xff, yrs: yrs & 0xff, v }; c.set(a); });
@@ -251,20 +254,30 @@ unsafe extern "win64" fn demand_detour(out: usize, db: usize, market: usize, ath
     r
 }
 
-/// 같은 스레드 링에서 (선수 id, 팀 id) 가 맞는 최근 기록
-unsafe fn find_rec(ath_id: u64, team_id: Option<u64>) -> Option<Rec> {
+/// 볼 기록 번호 순서: 이번 생산자 호출 안에서 적힌 것(since..now)을 먼저 적힌 순서로, 없으면 그 전 것을 최근 순서로.
+/// 0.8.1 생산자는 「지금 고른 조건」 요구액을 먼저 부르고, 마지막에 1~5년치를 더 부른다 → 가장 최근 기록을 쓰면 늘 5년으로 읽힌다.
+fn rec_order(since: usize, now: usize) -> Vec<usize> {
+    let lo = now.saturating_sub(RING);
+    let s = since.clamp(lo, now);
+    (s..now).chain((lo..s).rev()).collect()
+}
+
+/// 같은 스레드 링에서 (선수 id, 팀 id) 가 맞는 기록. `want` = 생산자가 내놓은 연봉 중앙값 — 이 값과 같은 기록이 있으면 그것이 「지금 고른 조건」이다.
+unsafe fn find_rec(ath_id: u64, team_id: Option<u64>, since: usize, want: f64) -> Option<Rec> {
     let a = RECS.with(|c| c.get());
-    let i0 = REC_I.with(|c| c.get());
-    for k in 1..=RING {
-        let r = a[(i0 + RING - k) % RING];
+    let now = REC_I.with(|c| c.get());
+    let mut first = None;
+    for i in rec_order(since, now) {
+        let r = a[i % RING];
         if !readable(r.ath, ATH_ID + 8) || !ptr_ok(r.db) || !ptr_ok(r.market) { continue; }
         if rd_u64(r.ath + ATH_ID) != ath_id { continue; }
         if let Some(t) = team_id {
             if !readable(r.team, TEAM_ID + 8) || rd_u64(r.team + TEAM_ID) != t { continue; }
         }
-        return Some(r);
+        if r.v == want { return Some(r); }
+        if first.is_none() { first = Some(r); }
     }
-    None
+    first
 }
 
 unsafe extern "win64" fn width_detour(db: usize, tid: usize, ath: usize) -> f64 {
@@ -375,7 +388,7 @@ unsafe fn call_floor(ri: usize, db: usize, market: usize, sell: u64, ath_id: u64
     if ok & 0xff == 1 && f.is_finite() && f > 0.0 { Some(f) } else { None }
 }
 
-struct FeeCalc { f: f64, c: f64, n: u64, prev: Option<f64>, y: f64, mid0: f64, docs: String }
+struct FeeCalc { f: f64, c: f64, n: u64, fin: bool, prev: Option<f64>, y: f64, mid0: f64, docs: String }
 
 unsafe fn fee_compute(out: usize, db: usize, ri: usize, list: usize, len: usize, my: u64, ath_id: u64, ath: usize) -> Option<FeeCalc> {
     if rd_u64(out + O_FEE_TAG) & 0xff != 1 { return None; }          // 판매 의사 없음·창 밖
@@ -392,7 +405,10 @@ unsafe fn fee_compute(out: usize, db: usize, ri: usize, list: usize, len: usize,
     let c = mid0.max(f);                                               // C = max(A', F) (02 §2-2 · 경쟁 반영 근사)
     // 내 협상 행: n = 초안 아닌 문서 수 + 1(지금 낼 제안), prev = 판매측(+0x25 == 0) 마지막 초안 아닌 문서 fee
     // 초안(+0x24 != 0)은 창에서 고른 「지금 낼 제안」 자체라 세지 않는다 — 세면 첫 제안이 2번째로 잡혀 수락선이 낮아진다(03 · 12-11)
+    // fin = 초안 아닌 마지막 문서(구단 역제안)의 「최종」 표시(+0x26). 횟수가 다 찼거나 마감 2일 안이라 구단이 하한 F 를 부른 것 → 이번 수락선도 F.
+    // 내 제안에는 이 표시가 옮겨 붙지 않는다(1호기 12-23 실측: 서류·판정기 모두 최종 0) → 결렬은 보통 규칙 그대로(네 번째 = F 미만 7일).
     let mut n = 1u64;
+    let mut fin = false;
     let mut prev = None;
     let mut docs = String::new();
     let rp = rd_u64(ath + ATH_TREQ_PTR) as usize;
@@ -407,10 +423,11 @@ unsafe fn fee_compute(out: usize, db: usize, ri: usize, list: usize, len: usize,
                 let mut real = 0u64;
                 for j in 0..dl {
                     let d = dp + j * DOC_SIZE;
-                    let (dr, sd, fi, st) = (rd_u8(d + DOC_DRAFT), rd_u8(d + DOC_SIDE), rd_u8(d + DOC_SIDE + 1), rd_u8(d + DOC_SIDE + 2));
+                    let (dr, sd, fi, st) = (rd_u8(d + DOC_DRAFT), rd_u8(d + DOC_SIDE), rd_u8(d + DOC_FINAL), rd_u8(d + DOC_SIDE + 2));
                     docs.push_str(&format!(" [초안{} 측{} 최종{} 상태{} {:.3}억]", dr, sd, fi, st, rd_f64(d + DOC_FEE) / 1e8));
                     if dr != 0 { continue; }
                     real += 1;
+                    fin = fi != 0;
                     if sd == 0 { let v = rd_f64(d + DOC_FEE); prev = if v.is_finite() && v > 0.0 { Some(v) } else { None }; }
                 }
                 n = real + 1;
@@ -418,9 +435,9 @@ unsafe fn fee_compute(out: usize, db: usize, ri: usize, list: usize, len: usize,
             break;
         }
     }
-    let y = accept_line(f, n, prev.unwrap_or(c));
+    let y = if fin { f } else { accept_line(f, n, prev.unwrap_or(c)) };
     if !y.is_finite() { return None; }
-    Some(FeeCalc { f, c, n, prev, y, mid0, docs })
+    Some(FeeCalc { f, c, n, fin, prev, y, mid0, docs })
 }
 
 /// 판매 비교기 수락선(RE 이적료 §2): n = 이번 제안까지 문서 수, start = 직전 판매측 역제안(없으면 C)
@@ -445,18 +462,20 @@ fn accept_chain(f: f64, n: u64, y: f64) -> Vec<f64> {
 
 unsafe extern "win64" fn producer_detour(out: usize, db: usize, ri: usize, list: usize, len: usize, my: usize, aid: usize, a8: usize, a9: usize) -> usize {
     let tr: ProducerFn = core::mem::transmute(T_PRODUCER.load(Ordering::Relaxed));
+    let since = REC_I.with(|c| c.get());
     let r = tr(out, db, ri, list, len, my, aid, a8, a9);
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let Some(c) = CFG.get() else { return; };
         N_PROD.fetch_add(1, Ordering::Relaxed);
-        if !readable(out, 0x68) || !ptr_ok(db) { return; }
+        if !readable(out, OUT_SIZE) || !ptr_ok(db) { return; }
         let (my, aid) = (my as u64, aid as u64);
         if my > u32::MAX as u64 || aid > u32::MAX as u64 { return; }  // id 가 아니면(인자 해석 어긋남) 손대지 않음
-        let Some(rec) = find_rec(aid, Some(my)).or_else(|| find_rec(aid, None)) else { N_NOREC.fetch_add(1, Ordering::Relaxed); return; };
+        let mid = rd_f64(out + O_SAL_MID);
+        let Some(rec) = find_rec(aid, Some(my), since, mid).or_else(|| find_rec(aid, None, since, mid)) else { N_NOREC.fetch_add(1, Ordering::Relaxed); return; };
         if S_SEL.load(Ordering::Relaxed) < 8 {
             let a = RECS.with(|c| c.get()); let i0 = REC_I.with(|c| c.get());
             let mut s = String::new();
-            for k in 1..=4 { let r = a[(i0 + RING - k) % RING]; s.push_str(&format!(" [{}] ath {:x} st {:#x} yrs {:#x} v {:.4}", k, r.ath, r.st, r.yrs, r.v / 1e8)); }
+            for k in 1..=6.min(i0) { let r = a[(i0 - k) % RING]; s.push_str(&format!(" [{}] ath {:x} st {:#x} yrs {:#x} v {:.4}", k, r.ath, r.st, r.yrs, r.v / 1e8)); }
             log(&format!("[선택 원자료] 선수 {} 생산자 연봉 중앙 {:.4}억 ·{}\n", aid, rd_f64(out + O_SAL_MID) / 1e8, s));
         }
         if rec.st < 5 && (1..=5).contains(&rec.yrs) {
@@ -482,7 +501,7 @@ unsafe extern "win64" fn producer_detour(out: usize, db: usize, ri: usize, list:
                     Some(k) => {
                         if m.len() > 256 { m.clear(); }
                         let seq = TABLE_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
-                        m.insert(aid, FeeInfo { chain: accept_chain(k.f, k.n, k.y), f: k.f, n: k.n, seq });
+                        m.insert(aid, FeeInfo { chain: if k.fin { vec![k.y] } else { accept_chain(k.f, k.n, k.y) }, f: k.f, n: k.n, fin: k.fin, seq });
                     }
                     None => { m.remove(&aid); }   // 팔 생각 없음·FA·사람 팀 → 옛 답을 보이지 않게
                 }
@@ -494,8 +513,8 @@ unsafe extern "win64" fn producer_detour(out: usize, db: usize, ri: usize, list:
                 wr_u64(out + O_DEAL_TAG, 1); wr_f64(out + O_DEAL_LO, f); wr_f64(out + O_DEAL_HI, f);
                 N_FEE.fetch_add(1, Ordering::Relaxed);
                 if S_FEE.fetch_add(1, Ordering::Relaxed) < c.log_samples {
-                    log(&format!("[이적료] 선수 {} 내팀 {} | 바닐라 중앙 {:.3}억 · C {:.3}억 · 바닥 F {:.3}억 · n {} · 직전 역제안 {} → 이번 수락선 {:.3}억 (표시 {:.2}억 / 바닥 {:.2}억) · 연봉 중앙 {:.3}억 · 문서{}\n",
-                        aid, my, k.mid0 / 1e8, k.c / 1e8, k.f / 1e8, k.n,
+                    log(&format!("[이적료] 선수 {} 내팀 {} | 바닐라 중앙 {:.3}억 · C {:.3}억 · 바닥 F {:.3}억 · n {}{} · 직전 역제안 {} → 이번 수락선 {:.3}억 (표시 {:.2}억 / 바닥 {:.2}억) · 연봉 중앙 {:.3}억 · 문서{}\n",
+                        aid, my, k.mid0 / 1e8, k.c / 1e8, k.f / 1e8, k.n, if k.fin { "(최종)" } else { "" },
                         k.prev.map(|v| format!("{:.3}억", v / 1e8)).unwrap_or_else(|| "없음".into()),
                         k.y / 1e8, y / 1e8, f / 1e8, rd_f64(out + O_SAL_MID) / 1e8,
                         if k.docs.is_empty() { " 없음".to_string() } else { k.docs.clone() }));
@@ -599,7 +618,7 @@ fn modal_salary(t: &Table, cl: &Clauses) -> String {
     let sel = cl.status.zip(cl.period);
     // (지금 칸 수락선, 넣은 보너스 연봉 환산, 최종 = 수락선 − 보너스)
     let fin = sel.map(|(st, yr)| { let b = t.cells[st][yr]; let v = bonus_total(t, cl, st); (b, v, (b - v).max(0.0)) });
-    let mut s = modal_shell(l("연봉 수락표", "Salary acceptance table"), if fin.is_some() { 494 } else { 452 });
+    let mut s = modal_shell(l("연봉 수락표", "Salary acceptance table"), if fin.is_some() { 524 } else { 482 });
     s.push_str(&lab("sub", X0, 62, 1180, RH, 15, false, "#a3a9b6ff", l("이 금액 이상이면 수락 · 노란 칸 = 지금 조건", "Accepted at or above these amounts | yellow = current terms")));
     let y = 96;
     s.push_str(&lab("hy", X0, y, LW, RH, 14, false, "#a3a9b6ff", l("계약 기간", "Contract")));
@@ -635,8 +654,9 @@ fn modal_salary(t: &Table, cl: &Clauses) -> String {
         "리그 순위 (위상 무관)   우승 {} · 준우승 {} · 4위 이내 {} · 6위 이내 {}",
         "League rank (any status)   1st {} | 2nd {} | Top 4 {} | Top 6 {}",
         per_man(t.rank[0]), per_man(t.rank[1]), per_man(t.rank[2]), per_man(t.rank[3]))));
+    s.push_str(&lab("brk", X0, ry + RH, 1180, RH, 15, false, "#f0907aff", &salary_break_desc(fin.map(|(b, v, _)| (b, v)))));
     if let Some((b, v, f)) = fin {
-        let yb = ry + RH + 12;
+        let yb = ry + RH * 2 + 12;
         if v > 0.0 {
             s.push_str(&lab("e0", X0, yb, 740, 36, 17, false, "#e8e8e8ff",
                 &tr!("수락선 {} − 보너스({}) = {}{}", "Line {} - bonus ({}) = {}{}", money(b), money(v), money(f), unread_note(cl))));
@@ -660,6 +680,30 @@ fn clause_desc(cl: &Clauses) -> Option<String> {
     if let Some(pc) = cl.resale { what.push(tr!("재이적 {}%", "{}% sell-on", pc)); }
     if what.is_empty() { None } else { Some(what.join(" + ")) }
 }
+/// 결렬 뒤 다시 제안할 때까지 걸리는 날(헐값 = 사유 0, 제안 횟수 초과 = 사유 1 · 게임 고정 7일).
+/// 사유 2(최종, 3일)는 AI 구단끼리만 나온다 — v0.1.6 이 이걸 유저에게 적용해 틀린 안내를 냈다(1호기 12-23: 실제 7일).
+const BREAK_WAIT_DAYS: u32 = 7;
+/// 이번 제안까지 포함해 남은 제안 수. 게임 비교기는 n(이번 제안까지 문서 수) > 6 이고 수락선 미만이면 결렬 → 유저 제안은 최대 4번.
+fn offers_left(n: u64) -> u64 { if n >= 7 { 1 } else { (7 - n) / 2 + 1 } }
+/// 결렬선 문장. 판매 구단은 이적료 × m 으로 보므로 화면에 넣을 금액 = 기준 ÷ m.
+fn fee_break_desc(fi: &FeeInfo, cl: &Clauses) -> String {
+    let m = clause_m(cl);
+    if offers_left(fi.n) <= 1 {
+        return tr!("마지막 제안: {} 미만이면 결렬, {}일 뒤 다시 제안", "Last offer: below {} ends the talks, {}-day wait", money_won(fi.f / m), BREAK_WAIT_DAYS);
+    }
+    let line = money_won(fi.f * 0.3 / m);
+    if fi.n < 2 { tr!("다음 제안부터 {} 미만이면 결렬, {}일 뒤 다시 제안", "From the next offer, below {} ends the talks, {}-day wait", line, BREAK_WAIT_DAYS) }
+    else { tr!("{} 미만이면 결렬, {}일 뒤 다시 제안", "Below {} ends the talks, {}-day wait", line, BREAK_WAIT_DAYS) }
+}
+fn left_desc(fi: &FeeInfo) -> String { tr!("남은 제안 {}번 (이번 포함)", "Offers left: {} (including this one)", offers_left(fi.n)) }
+/// 연봉 결렬선: 두 번째 제안부터 연봉 + 보너스 환산 < 요구액 × 0.3. `sel` = (요구액, 보너스 환산).
+fn salary_break_desc(sel: Option<(f64, f64)>) -> String {
+    match sel.map(|(b, v)| b * 0.3 - v) {
+        Some(x) if x.is_finite() && x > 0.0 => tr!("두 번째 제안부터 {} 미만이면 결렬, {}일 뒤 다시 제안", "From the 2nd offer, below {} ends the talks, {}-day wait", money(x), BREAK_WAIT_DAYS),
+        Some(_) => l("지금 보너스면 연봉이 낮아도 헐값 결렬은 없음", "With this bonus, a low salary will not end the talks").to_string(),
+        None => tr!("두 번째 제안부터 수락선의 30% 미만이면 결렬, {}일 뒤 다시 제안", "From the 2nd offer, below 30% of the line ends the talks, {}-day wait", BREAK_WAIT_DAYS),
+    }
+}
 fn next_desc(fi: &FeeInfo) -> String {
     // 화면에 하한과 같은 금액으로 보이는 중간 단계는 뺀다(「다음 2606만 → 하한 2606만」 방지 · 1호기 12-11)
     let fl = money_won(fi.f);
@@ -679,7 +723,7 @@ fn modal_fee(fi: &FeeInfo, cl: &Clauses) -> String {
     const X0: i32 = 24; const RH: i32 = 30;
     let k = ((fi.n + 1) / 2).max(1);
     let now = fi.chain.first().copied().unwrap_or(fi.f);
-    let mut s = modal_shell(&tr!("이적료 수락선 ({}번째 제안)", "Transfer fee acceptance (offer #{})", k), 330);
+    let mut s = modal_shell(&tr!("이적료 수락선 ({}번째 제안)", "Transfer fee acceptance (offer #{})", k), 362);
     let m = clause_m(cl);
     let mut y = 66;
     let put = |s: &mut String, y: &mut i32, id: &str, size: i32, color: &str, text: String| { s.push_str(&lab(id, X0, *y, 1190, RH, size, false, color, &text)); *y += RH + 2; };
@@ -701,7 +745,8 @@ fn modal_fee(fi: &FeeInfo, cl: &Clauses) -> String {
     put(&mut s, &mut y, "resale", 15, "#e8e8e8ff", tr!("재이적   {}", "Sell-on   {}", resale.join(sep2())));
     y += 10;
     put(&mut s, &mut y, "next", 15, "#c9ced8ff", next_desc(fi));
-    put(&mut s, &mut y, "brk", 14, "#8a909cff", tr!("두 번째 제안부터 {} 미만이면 결렬", "From the 2nd offer, below {} ends the talks", money_won(fi.f * 0.3)));
+    put(&mut s, &mut y, "left", 15, "#c9ced8ff", left_desc(fi));
+    put(&mut s, &mut y, "brk", 15, "#f0907aff", fee_break_desc(fi, cl));
     s.push_str(MODAL_END);
     s
 }
@@ -778,12 +823,62 @@ fn read_clauses(ctx: &StableClient<'_>) -> Clauses {
     c
 }
 
+// ── 0.8.1: 위상·연수를 바꿔도 게임이 서버에 다시 묻지 않는다(처음 받은 1~5년 표를 클라가 바꿔 그림) → SELS 는 창을 연 순간 값에 머문다.
+//    그래서 지금 고른 조건은 게임이 새로 그리는 「{위상}로 맺을 때 받아들일 최저 연봉」 표에서 읽는다(1호기 12-30).
+const QUOTES: &str = "main.top.right.offer.data.row2.period_quotes";
+const PERIOD_DD: &str = "main.top.right.offer.data.row2.condition_list.period.value";
+static QUOTE_LOGS: AtomicU64 = AtomicU64::new(0);
+static QUOTE_LAST: AtomicU64 = AtomicU64::new(0);
+
+/// 표 제목에 든 위상 이름 → 위상 번호 (겹치면 긴 이름)
+fn status_in_title(title: &str, names: &[String]) -> Option<usize> {
+    names.iter().enumerate().filter(|(_, n)| !n.is_empty() && title.contains(n.as_str())).max_by_key(|(_, n)| n.len()).map(|(i, _)| i)
+}
+
+/// 지금 고른 연수 index. 기간 목록의 선택 번호는 저장된 초안을 불러온 창에서 화면과 다르다(화면 3년 · 번호 0 — 1호기 12-30).
+/// 그래서 창을 열 때 서버가 넘긴 값(`opened`)에서 시작하고, 번호가 바뀐 뒤부터 번호를 쓴다.
+/// 게임 문장에 적힌 금액(`>2.18 억원<`)이 그 줄의 금액과 다르면 금액이 맞는 줄로 바로잡는다(초안 3년 → 1년처럼 번호가 안 바뀌는 경우).
+fn pick_period(opened: Option<usize>, first: Option<usize>, now: Option<usize>, rows: &[String], info: &str) -> Option<usize> {
+    let cand = if now != first { now } else { opened.or(now) };
+    let hit: Vec<usize> = (0..rows.len()).filter(|i| !rows[*i].is_empty() && info.contains(&format!(">{}<", rows[*i]))).collect();
+    if hit.is_empty() || cand.map(|c| hit.contains(&c)).unwrap_or(false) { return cand; }
+    now.filter(|n| hit.contains(n)).or(hit.first().copied())
+}
+
+/// 연봉 창을 연 뒤 처음 본 기간 목록 번호 (선수 id, 번호). 창이 닫히면 비운다
+static PERIOD_FIRST: Mutex<Option<(u64, Option<usize>)>> = Mutex::new(None);
+
+/// 게임 표에서 읽은 (위상, 연수 index). 표가 없거나 숨겨져 있으면 None → SELS 로
+fn quote_sel(ctx: &StableClient<'_>, names: &[String], id: u64, opened: Option<usize>) -> Option<(usize, Option<usize>)> {
+    if !ctx.ui_exists(QUOTES) || !ctx.ui_visible(QUOTES).unwrap_or(false) { return None; }
+    let title = ctx.ui_text(&format!("{}.title", QUOTES)).unwrap_or_default();
+    let st = status_in_title(&title, names)?;
+    let now = ctx.ui_dropdown_selected_item(PERIOD_DD).filter(|v| (0..5).contains(v)).map(|v| v as usize);
+    let first = {
+        let mut g = PERIOD_FIRST.lock().unwrap_or_else(|e| e.into_inner());
+        match *g { Some((i, f)) if i == id => f, _ => { *g = Some((id, now)); now } }
+    };
+    let rows: Vec<String> = (0..5).map(|i| ctx.ui_text(&format!("{}.frame.row{}.salary", QUOTES, i)).unwrap_or_default()).collect();
+    let info = ctx.ui_text(INFO_LABEL).unwrap_or_default();
+    let p = pick_period(opened, first, now, &rows, &info);
+    let k = 1 + st as u64 * 10 + p.map(|v| v as u64 + 1).unwrap_or(0) + id * 100;
+    if QUOTE_LAST.swap(k, Ordering::Relaxed) != k && QUOTE_LOGS.fetch_add(1, Ordering::Relaxed) < 12 {
+        log(&format!("[{}ms] [지금 조건] 선수 {} 위상 {} 연수 {:?} · 연 때 {:?} 번호 {:?}→{:?} · 줄 {:?}\n", now_ms(), id, st, p.map(|v| v + 1), opened.map(|v| v + 1), first, now, rows));
+    }
+    Some((st, p))
+}
+
 fn key_of(parts: &[&dyn std::fmt::Debug]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for p in parts { format!("{:?}", p).hash(&mut h); }
     h.finish()
 }
+
+/// 상자(341) 안에 우리 줄 3개를 넣는 간격. 0.8.1 은 역제안 뒤 게임 문구가 6줄(「판매 의사는 … 바뀝니다」 추가)이라 28 간격이면 결렬 줄이 빠진다(1호기 12-30)
+fn row_step(y0: i32) -> i32 { if y0 <= 254 { 28 } else { 24 } }
+/// 높이 28 라벨이 상자 안에 들어가는 마지막 y
+const LAST_Y: i32 = 341 - 28;
 
 /// 「협상 정보」 상자 아래쪽: 지금 고른 위상·기간·보너스로 계산한 연봉 수락선 (조항 줄이 늘어도 가려지지 않는 자리).
 /// y0 = 게임 문구 줄 수에서 잡은 시작 y (1차 창 3줄 · 역제안 뒤 5줄 — 1호기 12-11).
@@ -797,8 +892,9 @@ fn ans_src(t: &Table, cl: &Clauses, y0: i32, names: &[String]) -> String {
     let lab = |id: &str, y: i32, size: i32, color: &str, text: &str| format!(
         "  #{}:label {{ @\"asset/base/style/main#label\"; x: 18px; y: {}px; width: 860px; height: 28px; size: {}; align_y: Center; ignore_event: true; color: {}; text: \"{}\"; }}\n",
         id, y, size, color, text.replace('"', "'"));
-    let room3 = y0 <= 254;                         // 3줄(84px)이 341 안에 들어가나
     let y0 = y0.min(282);
+    let step = row_step(y0);
+    let room3 = y0 + step * 2 <= LAST_Y;           // 3줄이 341 안에 들어가나
     let mut s = format!("{}:empty {{ x: 0px; y: 0px; width: 889px; height: 341px; ignore_event: true;\n", ANS_ID);
     let cond = format!("{}{}", names.get(st).cloned().unwrap_or_default(), if v > 0.0 { l(" · 보너스 포함", ", incl. bonus") } else { "" });
     match cl.period.filter(|p| *p < 5) {
@@ -806,12 +902,12 @@ fn ans_src(t: &Table, cl: &Clauses, y0: i32, names: &[String]) -> String {
         Some(p) => {
             s.push_str(&lab("t", y0, 17, "#fad33eff", &tr!("수락선 {} 이상  ({} · {})", "Accepted at {} or more  ({}, {})", fmt(need(p)), yrs(p + 1), cond)));
             let others: Vec<String> = (0..5).filter(|y| *y != p).map(|y| format!("{} {}", yrs(y + 1), fmt(need(y)))).collect();
-            s.push_str(&lab("v", y0 + 28, 15, "#c9ced8ff", &others.join(sep())));
+            s.push_str(&lab("v", y0 + step, 15, "#c9ced8ff", &others.join(sep())));
         }
         None => {
             s.push_str(&lab("t", y0, 16, "#fad33eff", &tr!("수락선  ({})", "Acceptance line  ({})", cond)));
             let vals: Vec<String> = (0..5).map(|y| format!("{} {}", yrs(y + 1), fmt(need(y)))).collect();
-            s.push_str(&lab("v", y0 + 28, 16, "#e8e8e8ff", &vals.join(sep())));
+            s.push_str(&lab("v", y0 + step, 16, "#e8e8e8ff", &vals.join(sep())));
         }
     }
     if room3 && v > 0.0 {
@@ -819,7 +915,10 @@ fn ans_src(t: &Table, cl: &Clauses, y0: i32, names: &[String]) -> String {
             Some(p) => tr!("{} − 보너스({}) = {}{}", "{} - bonus ({}) = {}{}", money(t.cells[st][p]), money(v), fmt(need(p)), unread_note(cl)),
             None => tr!("보너스 = 연봉 {}{}", "Bonus = salary {}{}", money(v), unread_note(cl)),
         };
-        s.push_str(&lab("n", y0 + 56, 14, "#8fd3a8ff", &note));
+        s.push_str(&lab("n", y0 + step * 2, 14, "#8fd3a8ff", &note));
+    } else if room3 {
+        let sel = cl.period.filter(|p| *p < 5).map(|p| (t.cells[st][p], v));
+        s.push_str(&lab("n", y0 + step * 2, 14, "#f0907aff", &salary_break_desc(sel)));
     }
     s.push('}');
     s
@@ -829,10 +928,22 @@ fn unread_note(cl: &Clauses) -> &'static str {
     if cl.unread { l("  (직접 입력 금액 제외)", "  (typed-in amounts not counted)") } else { "" }
 }
 
+/// 게임 문구가 화면에서 차지하는 줄 수. 줄바꿈으로 나뉘어 오고, 한 줄에 문장이 둘일 수 있다(「최종 제안입니다. … 끝납니다.」).
+/// 그래서 「니다」 개수로 세면 많게 나와 결렬 줄이 빠졌다(1호기 12-23). 폭 = 한글·한자·가나 1, 그 밖 0.5 — 상자 한 줄은 약 58(실측 49 = 한 줄), 55 넘으면 접힌 것으로 본다.
+fn text_rows(t: &str) -> i32 {
+    t.lines().map(|l| {
+        let (mut w, mut tag) = (0.0f64, false);
+        for c in l.trim().chars() {
+            match c { '<' => tag = true, '>' if tag => tag = false, _ if tag => {}, c => w += if c as u32 >= 0x1100 { 1.0 } else { 0.5 } }
+        }
+        (w / 55.0).ceil() as i32
+    }).sum()
+}
+
 /// 협상 정보 문구가 차지한 줄 수 → 우리 줄 시작 y (라벨 y 52 · 줄 간격 30 · 3줄이면 172, 5줄이면 232)
 fn ans_y0(ctx: &StableClient<'_>) -> i32 {
     let t = ctx.ui_text(INFO_LABEL).unwrap_or_default();
-    let n = t.lines().filter(|l| !l.trim().is_empty()).count().max(t.matches("니다").count()).max(3) as i32;
+    let n = text_rows(&t).max(3);
     if INFO_LOGS.fetch_add(1, Ordering::Relaxed) < 4 {
         log(&format!("[{}ms] [협상 정보] {}줄 {:?}\n", now_ms(), n, t.chars().take(300).collect::<String>()));
     }
@@ -849,7 +960,11 @@ fn fee_ans_src(fi: &FeeInfo, cl: &Clauses, y0: i32) -> String {
         None => tr!("수락선 {} 이상 · 하한 {}", "Accepted at {} or more | floor {}", money_won(now), money_won(fi.f)),
     };
     s.push_str(&lab("t", 18, y0, 860, 28, 17, false, "#fad33eff", &t));
-    if y0 <= 282 - 28 { s.push_str(&lab("v", 18, y0 + 28, 860, 28, 14, false, "#c9ced8ff", &next_desc(fi))); }
+    // 최종 제안 뒤에는 「다음」이 없으므로 그 줄 자리에 결렬 안내를 놓는다(자리가 모자라도 이 줄은 남게)
+    let step = row_step(y0);
+    let mut y = y0 + step;
+    if !fi.fin && y + step <= LAST_Y { s.push_str(&lab("v", 18, y, 860, 28, 14, false, "#c9ced8ff", &next_desc(fi))); y += step; }
+    if y <= LAST_Y { s.push_str(&lab("b", 18, y, 860, 28, 14, false, "#f0907aff", &format!("{}{}{}", fee_break_desc(fi, cl), sep(), left_desc(fi)))); }
     s.push('}');
     s
 }
@@ -934,6 +1049,7 @@ impl StableExtension for Ext {
             let salary_win = open && c.salary_table && ctx.ui_exists(SALARY_ROW);
             let fee_win = open && c.fee_answer && !ctx.ui_exists(SALARY_ROW) && ctx.ui_exists(FEE_ROW);
             let any_shown = SHOWN_ANS.lock().unwrap_or_else(|e| e.into_inner()).is_some() || BTN_TEXT_OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+            if !salary_win { *PERIOD_FIRST.lock().unwrap_or_else(|e| e.into_inner()) = None; }
             if !salary_win && !fee_win { if any_shown { hide_all(ctx); } return; }
             let Some(name) = ctx.ui_text(NAME_LABEL) else { return; };
             let mut cl = read_clauses(ctx);
@@ -946,10 +1062,11 @@ impl StableExtension for Ext {
                 let Some((id, t, seq)) = pick_by_name(ctx, &name, cands) else { if any_shown { hide_all(ctx); } return; };
                 if let Some((st, y)) = SELS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&id).copied()) {
                     cl.status = Some(st); cl.period = Some(y);
-                    cl.sig.push_str(&format!("sel{}{};", st, y));
                 }
-                let y0 = ans_y0(ctx);
                 let names = status_names(ctx);
+                if let Some((qs, qp)) = quote_sel(ctx, &names, id, cl.period) { cl.status = Some(qs); cl.period = qp; }
+                cl.sig.push_str(&format!("sel{:?}{:?};", cl.status, cl.period));
+                let y0 = ans_y0(ctx);
                 put_ans(ctx, key_of(&[&1u8, &id, &seq, &cl.sig, &y0, &g]), || ans_src(&t, &cl, y0, &names));
                 sync_modal(ctx, key_of(&[&1u8, &id, &seq, &cl.sig, &g]), || modal_salary(&t, &cl));
                 return;
@@ -1085,13 +1202,14 @@ fn init(host: &StableHost) -> StableMod {
                 log("[selfcheck] 협상 정보 생산자 걸지 않음 — 요구액 관찰이 없으면 선수·팀 포인터를 못 얻음\n");
             }
         }
-        // 클라: 바닥가 숫자 강제 (jae → 2바이트 NOP)
+        // 클라: 바닥가 숫자 강제 (jae → 2바이트 NOP → deal_estimate 로 이어짐)
         if c2.fee_answer && c2.firm_patch {
             let at = base + RVA_FIRM_CMP;
-            let r = if !readable(at, 8) { Err("읽기 불가".to_string()) } else {
-                let cur = core::slice::from_raw_parts(at as *const u8, 8).to_vec();
-                if cur[..] == ORIG_FIRM_CMP[..] { write_code(at + 4, &[0x66, 0x90]).map(|_| format!("@0x{:x} jae → nop", at + 4)) }
-                else if cur[..4] == ORIG_FIRM_CMP[..4] && cur[4] == 0x66 && cur[5] == 0x90 { Ok("이미 적용됨".to_string()) }
+            const J: usize = FIRM_JAE;
+            let r = if !readable(at, ORIG_FIRM_CMP.len()) { Err("읽기 불가".to_string()) } else {
+                let cur = core::slice::from_raw_parts(at as *const u8, ORIG_FIRM_CMP.len()).to_vec();
+                if cur[..] == ORIG_FIRM_CMP[..] { write_code(at + J, &[0x66, 0x90]).map(|_| format!("@0x{:x} jae → nop", at + J)) }
+                else if cur[..J] == ORIG_FIRM_CMP[..J] && cur[J] == 0x66 && cur[J + 1] == 0x90 { Ok("이미 적용됨".to_string()) }
                 else { Err(format!("바이트 불일치 {:02x?}", cur)) }
             };
             report(host, "하한 금액 표시", r);
@@ -1114,3 +1232,106 @@ fn init(host: &StableHost) -> StableMod {
     d
 }
 declare_stable_mod!(init);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fi(n: u64) -> FeeInfo { FeeInfo { f: 1e8, n, chain: accept_chain(1e8, n, accept_line(1e8, n, 2e8)), fin: false, seq: 0 } }
+    fn last(n: u64) -> FeeInfo { FeeInfo { f: 1e8, n, chain: vec![1e8], fin: true, seq: 0 } }
+    #[test]
+    fn rec_pick_order() {
+        // 이번 호출의 첫 기록이 맨 앞, 이전 기록은 최근 것부터. 링보다 오래된 번호는 나오지 않는다.
+        assert_eq!(rec_order(3, 9), vec![3, 4, 5, 6, 7, 8, 2, 1, 0]);
+        assert_eq!(rec_order(9, 9).first(), Some(&8));
+        let v = rec_order(90, 100);
+        assert_eq!((v[0], v.len(), v.iter().min()), (90, RING, Some(&(100 - RING))));
+        assert_eq!(rec_order(10, 100)[0], 100 - RING);
+        assert!(rec_order(0, 0).is_empty());
+    }
+    #[test]
+    fn quote_title() {
+        let ko: Vec<String> = STATUS_KO.iter().map(|s| s.to_string()).collect();
+        assert_eq!(status_in_title("핵심 선수로 맺을 때 받아들일 최저 연봉", &ko), Some(0));
+        assert_eq!(status_in_title("후보 선수로 맺을 때 받아들일 최저 연봉", &ko), Some(3));
+        assert_eq!(status_in_title("유망주로 맺을 때 받아들일 최저 연봉", &ko), Some(4));
+        assert_eq!(status_in_title("", &ko), None);
+        assert_eq!(status_in_title("Core Player", &["Core".into(), "Core Player".into()]), Some(1));
+        assert_eq!(status_in_title("x", &[String::new()]), None);
+    }
+
+    #[test]
+    fn period_pick() {
+        let rows: Vec<String> = ["2.13 억원", "2.18 억원", "2.18 억원", "2.1 억원", "2.01 억원"].iter().map(|s| s.to_string()).collect();
+        let info = |a: &str| format!("Akre 선수가 받아들일 최저 연봉은 <#fad33eff>{}<> 정도로 예상됩니다.", a);
+        // 초안(3년)을 불러온 창: 번호 0 이지만 화면은 3년
+        assert_eq!(pick_period(Some(2), Some(0), Some(0), &rows, &info("2.18 억원")), Some(2));
+        // 거기서 1년으로 바꿈 — 번호는 그대로 0, 금액만 바뀜
+        assert_eq!(pick_period(Some(2), Some(0), Some(0), &rows, &info("2.13 억원")), Some(0));
+        // 번호가 바뀌면 번호
+        assert_eq!(pick_period(Some(0), Some(0), Some(3), &rows, &info("2.1 억원")), Some(3));
+        assert_eq!(pick_period(Some(2), Some(0), Some(1), &rows, &info("2.18 억원")), Some(1));
+        // 문장에 금액이 없으면(역제안 창 등) 번호·연 때 값
+        assert_eq!(pick_period(Some(1), Some(1), Some(1), &rows, "다른 문구"), Some(1));
+        assert_eq!(pick_period(None, Some(0), Some(0), &rows, ""), Some(0));
+        // 12.18 을 2.18 로 읽지 않는다
+        assert_eq!(pick_period(Some(0), Some(0), Some(0), &rows, &info("12.18 억원")), Some(0));
+    }
+
+    #[test]
+    fn info_rows() {
+        // 1호기 12-23 실제 문구: 4줄인데 「니다」는 5번
+        let t = "협상 기한은 <#fad33eff>2026년 1월 14일<>까지입니다.\n상대 측에서 <#fad33eff>1000 만원<>의 이적료 제안을 거절했습니다.\n<#f7b1b8ff>Feral Banshees 측의 최종 제안입니다.<> 역제안이 상대가 정한 선에 못 미치면 협상이 끝납니다.\nFeral Banshees에서 마지막으로 이적료 <#fad33eff>2601 만원<>을 제시했습니다.";
+        assert_eq!(text_rows(t), 4);
+        assert_eq!(text_rows(""), 0);
+        // 마감 안내는 길어서 접힌다
+        assert_eq!(text_rows("이적시장이 <#fad33eff>2026년 1월 31일<>에 마감됩니다. 이번 제안에 대한 답변이 이적 기간 중 마지막 협상이며, 답변은 마감 전에 도착합니다."), 2);
+        // 최종 제안이면 두 번째 줄이 결렬 안내
+        let none = Clauses::default();
+        let a = fee_ans_src(&last(7), &none, 202);
+        assert!(a.contains(&fee_break_desc(&last(7), &none)) && !a.contains(&next_desc(&last(7))));
+        assert!(fee_ans_src(&last(7), &none, 254).contains(&fee_break_desc(&last(7), &none)));
+        let b = fee_ans_src(&fi(3), &none, 202);
+        assert!(b.contains(&next_desc(&fi(3))) && b.contains(&fee_break_desc(&fi(3), &none)));
+    }
+    #[test]
+    fn final_offer() {
+        // 구단이 「최종」을 불러도 결렬 규칙은 그대로: 네 번째(n 7) = 하한 미만 7일, 그 앞(마감 직전) = 하한의 30% 미만 7일
+        let none = Clauses::default();
+        for n in [3, 5, 7] {
+            assert_eq!(fee_break_desc(&last(n), &none), fee_break_desc(&fi(n), &none));
+            assert_eq!(left_desc(&last(n)), left_desc(&fi(n)));
+        }
+        let s = fee_break_desc(&last(7), &none);
+        assert!(s.contains(&money_won(1e8)) && s.contains('7'), "{s}");
+        let re = Clauses { resale: Some(50), ..Default::default() };
+        assert!(fee_break_desc(&last(7), &re).contains(&money_won(1e8 / 1.15)));
+        assert_eq!(next_desc(&last(3)), l("이미 하한입니다", "Already at the floor"));
+    }
+    #[test]
+    fn offers_and_break_line() {
+        // 유저 제안 1·2·3·4번째 = n 1·3·5·7 → 남은 제안 4·3·2·1. 짝수 n(판매측 문서가 빠진 경우)도 0 이 되지 않는다.
+        assert_eq!([1, 3, 5, 7, 9].map(offers_left), [4, 3, 2, 1, 1]);
+        assert!([2, 4, 6].iter().all(|n| offers_left(*n) >= 1));
+        let none = Clauses::default();
+        let (a, b, c) = (fee_break_desc(&fi(1), &none), fee_break_desc(&fi(3), &none), fee_break_desc(&fi(7), &none));
+        let (third, full) = (money_won(3e7), money_won(1e8));
+        assert!(a.contains(&third) && b.contains(&third) && a != b, "{a} / {b}");
+        assert!(c.contains(&full), "{c}");
+        // 재이적 50% = 실효 1.15배 → 화면 금액으로는 결렬선이 그만큼 내려간다
+        // 게임 문구 5줄(y0 232)·6줄(262, 0.8.1 역제안 뒤)이면 「다음」과 결렬 줄이 다, 7줄(292→282)이면 결렬 줄만
+        for y0 in [172, 202, 232, 262] {
+            let s = fee_ans_src(&fi(3), &none, y0);
+            assert!(s.contains(&next_desc(&fi(3))) && s.contains(&fee_break_desc(&fi(3), &none)), "{y0}");
+        }
+        let s7 = fee_ans_src(&fi(3), &none, 292);
+        assert!(!s7.contains(&next_desc(&fi(3))) && s7.contains(&fee_break_desc(&fi(3), &none)));
+        let re = Clauses { resale: Some(50), ..Default::default() };
+        assert!(fee_break_desc(&fi(3), &re).contains(&money_won(3e7 / 1.15)));
+    }
+    #[test]
+    fn salary_break() {
+        assert!(salary_break_desc(Some((1e8, 1e7))).contains(&money(2e7)));
+        assert_ne!(salary_break_desc(Some((1e8, 5e7))), salary_break_desc(None));
+        assert!(salary_break_desc(None).contains("30%"));
+    }
+}

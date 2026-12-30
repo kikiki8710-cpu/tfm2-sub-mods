@@ -11,7 +11,7 @@ dependencies = [
 
 [[package]]
 name = "custom_tier_assignment"
-version = "0.6.1"
+version = "0.6.4"
 dependencies = [
  "mod-api-stable",
  "serde_json",
@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "daram2_view_plus"
-version = "1.0.0"
+version = "1.0.4"
 dependencies = [
  "coaching_staff_view_plus",
  "custom_tier_assignment",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "recruitment_view_plus"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "mod-api-stable",
 ]

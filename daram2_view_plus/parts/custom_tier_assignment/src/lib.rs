@@ -85,17 +85,17 @@ fn stat_color_tick(ctx: &mut StableClient<'_>, f: u64) {
 
 // ───────── 설정 ─────────
 #[derive(Clone, Copy)]
-struct Config { cut_s: f32, cut_a: f32, cut_b: f32, cut_c: f32, w_damage: f32, w_hp: f32, w_defence: f32, w_mr: f32, w_move: f32, w_as: f32, w_range: f32, level: f32, cross: f32, live_weight: f32, winban: f32, bayes_k: f32, patch_mode: f32, auto_daily: f32, name_color: f32 }
+struct Config { cut_s: f32, cut_a: f32, cut_b: f32, cut_c: f32, w_damage: f32, w_hp: f32, w_defence: f32, w_mr: f32, w_move: f32, w_as: f32, w_range: f32, level: f32, cross: f32, live_weight: f32, winban: f32, bayes_k: f32, patch_mode: f32, auto_daily: f32, name_color: f32, per_line: f32 }
 impl Default for Config {
-    fn default() -> Self { Config { cut_s: 0.15, cut_a: 0.35, cut_b: 0.65, cut_c: 0.85, w_damage: 0.35, w_hp: 0.35, w_defence: 0.10, w_mr: 0.10, w_move: 0.10, w_as: 0.0, w_range: 0.0, level: 6.5, cross: 0.0, live_weight: 0.35, winban: 0.65, bayes_k: 20.0, patch_mode: 0.0, auto_daily: 1.0, name_color: 1.0 } }
+    fn default() -> Self { Config { cut_s: 0.15, cut_a: 0.35, cut_b: 0.65, cut_c: 0.85, w_damage: 0.35, w_hp: 0.35, w_defence: 0.10, w_mr: 0.10, w_move: 0.10, w_as: 0.0, w_range: 0.0, level: 6.5, cross: 0.0, live_weight: 0.35, winban: 0.65, bayes_k: 20.0, patch_mode: 0.0, auto_daily: 1.0, name_color: 1.0, per_line: 1.0 } }
 }
-const KEYS: [&str; 19] = ["cut_s", "cut_a", "cut_b", "cut_c", "damage", "hp", "defence", "mr", "move", "as", "range", "level", "cross", "live_weight", "winban", "bayes_k", "patch_mode", "auto", "name_color"];
+const KEYS: [&str; 20] = ["cut_s", "cut_a", "cut_b", "cut_c", "damage", "hp", "defence", "mr", "move", "as", "range", "level", "cross", "live_weight", "winban", "bayes_k", "patch_mode", "auto", "name_color", "per_line"];
 impl Config {
     fn get(&self, k: &str) -> f32 {
-        match k { "cut_s" => self.cut_s, "cut_a" => self.cut_a, "cut_b" => self.cut_b, "cut_c" => self.cut_c, "damage" => self.w_damage, "hp" => self.w_hp, "defence" => self.w_defence, "mr" => self.w_mr, "move" => self.w_move, "as" => self.w_as, "range" => self.w_range, "level" => self.level, "cross" => self.cross, "live_weight" => self.live_weight, "winban" => self.winban, "bayes_k" => self.bayes_k, "patch_mode" => self.patch_mode, "auto" => self.auto_daily, "name_color" => self.name_color, _ => 0.0 }
+        match k { "cut_s" => self.cut_s, "cut_a" => self.cut_a, "cut_b" => self.cut_b, "cut_c" => self.cut_c, "damage" => self.w_damage, "hp" => self.w_hp, "defence" => self.w_defence, "mr" => self.w_mr, "move" => self.w_move, "as" => self.w_as, "range" => self.w_range, "level" => self.level, "cross" => self.cross, "live_weight" => self.live_weight, "winban" => self.winban, "bayes_k" => self.bayes_k, "patch_mode" => self.patch_mode, "auto" => self.auto_daily, "name_color" => self.name_color, "per_line" => self.per_line, _ => 0.0 }
     }
     fn set(&mut self, k: &str, v: f32) {
-        let r = match k { "cut_s" => &mut self.cut_s, "cut_a" => &mut self.cut_a, "cut_b" => &mut self.cut_b, "cut_c" => &mut self.cut_c, "damage" => &mut self.w_damage, "hp" => &mut self.w_hp, "defence" => &mut self.w_defence, "mr" => &mut self.w_mr, "move" => &mut self.w_move, "as" => &mut self.w_as, "range" => &mut self.w_range, "level" => &mut self.level, "cross" => &mut self.cross, "live_weight" => &mut self.live_weight, "winban" => &mut self.winban, "bayes_k" => &mut self.bayes_k, "patch_mode" => &mut self.patch_mode, "auto" => &mut self.auto_daily, "name_color" => &mut self.name_color, _ => return };
+        let r = match k { "cut_s" => &mut self.cut_s, "cut_a" => &mut self.cut_a, "cut_b" => &mut self.cut_b, "cut_c" => &mut self.cut_c, "damage" => &mut self.w_damage, "hp" => &mut self.w_hp, "defence" => &mut self.w_defence, "mr" => &mut self.w_mr, "move" => &mut self.w_move, "as" => &mut self.w_as, "range" => &mut self.w_range, "level" => &mut self.level, "cross" => &mut self.cross, "live_weight" => &mut self.live_weight, "winban" => &mut self.winban, "bayes_k" => &mut self.bayes_k, "patch_mode" => &mut self.patch_mode, "auto" => &mut self.auto_daily, "name_color" => &mut self.name_color, "per_line" => &mut self.per_line, _ => return };
         *r = v;
     }
     /// 원작 adjust: 컷오프는 0..1 & S<A<B<C 유지, 가중치 0..1, level 1..12(0.5 단위), 비중 0..1
@@ -131,7 +131,7 @@ impl Config {
     fn encode(&self) -> String { KEYS.iter().map(|k| format!("{}={}", k, self.get(k))).collect::<Vec<_>>().join(";") }
     fn decode(s: &str) -> Config { let mut c = Config::default(); for kv in s.split(';') { if let Some((k, v)) = kv.split_once('=') { if let Ok(f) = v.parse::<f32>() { c.set(k, f); } } } c }
 }
-static CFG: Mutex<Config> = Mutex::new(Config { cut_s: 0.15, cut_a: 0.35, cut_b: 0.65, cut_c: 0.85, w_damage: 0.35, w_hp: 0.35, w_defence: 0.10, w_mr: 0.10, w_move: 0.10, w_as: 0.0, w_range: 0.0, level: 6.5, cross: 0.0, live_weight: 0.35, winban: 0.65, bayes_k: 20.0, patch_mode: 0.0, auto_daily: 1.0, name_color: 1.0 });
+static CFG: Mutex<Config> = Mutex::new(Config { cut_s: 0.15, cut_a: 0.35, cut_b: 0.65, cut_c: 0.85, w_damage: 0.35, w_hp: 0.35, w_defence: 0.10, w_mr: 0.10, w_move: 0.10, w_as: 0.0, w_range: 0.0, level: 6.5, cross: 0.0, live_weight: 0.35, winban: 0.65, bayes_k: 20.0, patch_mode: 0.0, auto_daily: 1.0, name_color: 1.0, per_line: 1.0 });
 fn cfg() -> Config { *CFG.lock().unwrap_or_else(|e| e.into_inner()) }
 fn cfg_mut(f: impl FnOnce(&mut Config)) { let mut g = CFG.lock().unwrap_or_else(|e| e.into_inner()); f(&mut g); g.save(); }
 
@@ -210,7 +210,8 @@ fn t(key: &str) -> &'static str {
         "desc_level" => if k { "몇 레벨 스탯으로 평가할지. 낮으면 초반(1), 높으면 만렙(12). 6.5 이 한가운데" } else { "Level stats are judged at. Low is early (1), high is max (12). 6.5 is midpoint" },
         "level" => if k { "기준 레벨" } else { "Reference level" },
         "sec_method" => if k { "분류 옵션" } else { "Classification" },
-        "desc_method" => if k { "직업별: 같은 직업끼리 S~D. 전체: 다 함께 비교. 매일 자동: 날짜 바뀔 때 재계산" } else { "Per role: within role. Overall: all together. Auto daily: re-run each new day" },
+        "desc_method" => if k { "티어 기준: 같은 직업끼리 또는 전체. 매일 자동: 날짜가 바뀌면 재계산. 라인별: 그 라인 승률로 라인마다 따로" } else { "Basis: within role or overall. Auto daily: re-run each new day. Per lane: own tier from that lane's win rate" },
+        "per_line" => if k { "라인별 티어" } else { "Per-lane tiers" },
         "cross" => if k { "티어 기준" } else { "Tier basis" }, "cross_cat" => if k { "직업별" } else { "Per role" }, "cross_all" => if k { "전체" } else { "Overall" },
         "auto" => if k { "매일 자동 분류" } else { "Auto daily" }, "on" => if k { "켬" } else { "On" }, "off" => if k { "끔" } else { "Off" },
         "sec_live" => if k { "경기 성적 반영" } else { "Live Performance" },
@@ -364,6 +365,7 @@ fn panel_src() -> String {
     s.push_str(&sec("method", 24, 412, 460, t("sec_method"), t("desc_method")));
     s.push_str(&toggle_src("cross", 24, 478, t("cross_cat"), t("cross_all")));
     s.push_str(&toggle_src("auto", 24, 518, t("off"), t("on")));
+    s.push_str(&toggle_src("per_line", 24, 558, t("off"), t("on")));
     // 열 2 (x 520): 가중치 7 + 성적 3
     s.push_str(&sec("w", 520, 58, 436, t("sec_weights"), t("desc_weights")));
     for (i, k) in ["damage", "hp", "defence", "mr", "move", "as", "range"].iter().enumerate() { s.push_str(&row_src(k, 520, 124 + 40 * i as i32)); }
@@ -377,7 +379,7 @@ fn panel_src() -> String {
     s
 }
 const ROW_KEYS: [&str; 14] = ["cut_s", "cut_a", "cut_b", "cut_c", "level", "damage", "hp", "defence", "mr", "move", "as", "range", "live_weight", "winban"];
-const TOGGLE_KEYS: [&str; 3] = ["cross", "auto", "patch_mode"];
+const TOGGLE_KEYS: [&str; 4] = ["cross", "auto", "patch_mode", "per_line"];
 fn fmt_val(k: &str, v: f32) -> String { match k { "level" => format!("{:.1}", v), _ => format!("{:.0}%", v * 100.0) } }
 fn refresh_panel(ctx: &mut StableClient<'_>, panel: &str) {
     let c = cfg();
@@ -500,8 +502,54 @@ fn deactivate() {
 fn ji(v: &Value, k: &str) -> i64 { v.get(k).and_then(|x| x.as_i64()).or_else(|| v.get(k).and_then(|x| x.as_f64()).map(|f| f as i64)).unwrap_or(0) }
 /// 시즌 성적: 챔피언별 (wins, matches, bans) + (대회 수, 세트 수).
 /// wins/matches = Competition `statistics[athlete].champion_detail`; bans = 대회 matches → Match.replays → MatchReplay.blue_ban/red_ban.
+/// 라인별 성적(2026-12-21): 세트마다 (챔피언, 라인 0..4, 이김). 끝난 세트는 안 바뀌므로 리플레이 id 로 캐시.
+type LaneRow = (String, usize, bool);
+type LaneStats = HashMap<String, [(i64, i64); 5]>;
+static LANE_CACHE: std::sync::LazyLock<Mutex<HashMap<i64, Vec<LaneRow>>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 한 번 누를 때 새 세트를 읽는 시간 상한(ms). 넘으면 최근 세트까지만 쓰고 나머지는 다음에 이어 읽는다(긴 세이브에서 멈춤 방지).
+const LANE_BUDGET_MS: u128 = 500;
+/// 라인 번호 = champion_line_tiers 배열 칸 = 게임 포지션 순. 모르는 이름은 버린다(엉뚱한 라인에 넣지 않는다).
+fn lane_index(p: &str) -> Option<usize> { match p { "Top" => Some(0), "Jungle" => Some(1), "Mid" => Some(2), "Bottom" | "Bot" => Some(3), "Support" => Some(4), _ => None } }
+fn lane_rows(side: &Value, win: bool, out: &mut Vec<LaneRow>) {
+    for p in side.as_array().into_iter().flatten() {
+        let (Some(c), Some(l)) = (p.get("champion").and_then(|x| x.as_str()), p.get("position").and_then(|x| x.as_str()).and_then(lane_index)) else { continue };
+        if !c.is_empty() { out.push((c.to_string(), l, win)); }
+    }
+}
+/// 최근 세트부터 라인별 (승, 판) 집계. 반환 = (통계, 읽은 세트 수).
+fn lane_stats(ctx: &StableServerCtx<'_>, rids: &[i64]) -> (LaneStats, usize) {
+    let (mut out, mut sets, t0) = (LaneStats::new(), 0usize, std::time::Instant::now());
+    let mut g = LANE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    for rid in rids.iter().rev() {
+        if !g.contains_key(rid) {
+            if t0.elapsed().as_millis() >= LANE_BUDGET_MS { continue; }
+            let read = |k: &str| ctx.record_get_json(RecordKindV1::MatchReplay, *rid as usize, k).and_then(|j| serde_json::from_str::<Value>(&j).ok());
+            let (Some(b), Some(r), Some(w)) = (read("blue_team"), read("red_team"), read("blue_team_win").and_then(|v| v.as_bool())) else { continue };
+            let mut rows = Vec::with_capacity(10);
+            lane_rows(&b, w, &mut rows); lane_rows(&r, !w, &mut rows);
+            if g.is_empty() { log(&format!("[server] 라인 표본 rid={} → {:?}", rid, rows)); }
+            g.insert(*rid, rows);
+        }
+        let rows = &g[rid];
+        if rows.is_empty() { continue; }
+        sets += 1;
+        for (c, l, w) in rows { let e = &mut out.entry(c.clone()).or_insert([(0, 0); 5])[*l]; e.0 += *w as i64; e.1 += 1; }
+    }
+    (out, sets)
+}
+/// 라인 승률 = 전체 승률 + (그 라인 승률 − 그 챔피언 다섯 라인 합 승률) × 판수 비중 m/(m+k).
+/// 그 라인에서 안 뛰었거나 그 라인에서만 뛰었으면 전체 승률 그대로 → 티어도 전체와 같다.
+/// ~~(w + k·전체)/(m + k)~~ = 전체에 이미 든 그 라인 성적을 두 번 세어, 승률 낮은 챔피언은 뛴 라인만 깎이고 안 뛴 라인이 더 높았다(1호기 12-21: 궁수 바텀 B · 탑 S).
+fn lane_wr(all: f32, by: &[(i64, i64); 5], l: usize, k: f32) -> f32 {
+    let (w, m) = by[l];
+    let (tw, tm) = by.iter().fold((0, 0), |a, x| (a.0 + x.0, a.1 + x.1));
+    if m <= 0 || tm <= 0 { return all; }
+    let (m, k) = (m as f32, k.max(1.0));
+    all + m / (m + k) * (w as f32 / m - tw as f32 / tm as f32)
+}
 static BAN_CACHE: std::sync::LazyLock<Mutex<HashMap<i64, Vec<String>>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
-fn live_stats(ctx: &StableServerCtx<'_>, all: bool) -> (HashMap<String, (i64, i64, i64)>, usize, usize) {
+fn live_stats(ctx: &StableServerCtx<'_>, all: bool) -> (HashMap<String, (i64, i64, i64)>, usize, usize, Vec<i64>) {
+    let mut rids: Vec<i64> = Vec::new();
     let mut out: HashMap<String, (i64, i64, i64)> = HashMap::new();
     let (mut comps, mut sets) = (0usize, 0usize);
     let mut match_ids: Vec<i64> = Vec::new();
@@ -547,10 +595,29 @@ fn live_stats(ctx: &StableServerCtx<'_>, all: bool) -> (HashMap<String, (i64, i6
                 }
             };
             sets += 1;
+            rids.push(rid);
             for name in bans { out.entry(name).or_insert((0, 0, 0)).2 += 1; }
         }
     }
-    (out, comps, sets)
+    (out, comps, sets, rids)
+}
+/// 점수 → 티어. 직업별(기본)은 같은 직업 안에서, 전체는 다 함께 줄 세운다. 결과 순서 = 입력 순서.
+fn tier_list(c: &Config, cats: &[usize], scores: &[f32]) -> Vec<&'static str> {
+    let n = scores.len();
+    let mut out = vec!["D"; n];
+    if c.cross >= 0.5 {
+        let gr = percentile_ranks(scores);
+        for i in 0..n { out[i] = cut(c, 1.0 - gr[i]); }
+    } else {
+        let mut buckets: [Vec<usize>; 6] = Default::default();
+        for i in 0..n { buckets[cats[i].min(5)].push(i); }
+        for b in buckets.iter_mut() {
+            b.sort_by(|x, y| scores[*y].partial_cmp(&scores[*x]).unwrap_or(std::cmp::Ordering::Equal));
+            let m = b.len().max(1) as f32;
+            for (j, i) in b.iter().enumerate() { out[*i] = cut(c, (j as f32 + 0.5) / m); }
+        }
+    }
+    out
 }
 fn cut(c: &Config, frac: f32) -> &'static str { if frac < c.cut_s { "S" } else if frac < c.cut_a { "A" } else if frac < c.cut_b { "B" } else if frac < c.cut_c { "C" } else { "D" } }
 struct Srv;
@@ -578,46 +645,52 @@ fn apply(ctx: &mut StableServerCtx<'_>, cmd: &StableCommand<'_>) -> String {
     let n = rows.len(); if n == 0 { return t("err_no_champ").into(); }
     let Some(team) = cmd.sender_team_id else { return t("err_no_team").into() };
     // 성적 혼합
+    let cats: Vec<usize> = rows.iter().map(|r| r.1).collect();
     let mut scores: Vec<f32> = rows.iter().map(|r| r.2).collect();
     let mut live_note = String::new();
+    let mut by_lane: Option<Vec<Vec<&'static str>>> = None; // [라인][챔피언]
     if c.live_weight > 0.0 {
         let tl = std::time::Instant::now();
-        let (st, comps, sets) = live_stats(ctx, c.patch_mode >= 0.5);
+        let (st, comps, sets, rids) = live_stats(ctx, c.patch_mode >= 0.5);
         log(&format!("[t][server] live_stats {}ms", tl.elapsed().as_millis()));
         let k = c.bayes_k.max(0.0);
         let wr: Vec<f32> = rows.iter().map(|r| { let (w, m, _) = st.get(&r.0).copied().unwrap_or((0, 0, 0)); let d = m as f32 + k; if d > 0.0 { (w as f32 + k * 0.5) / d } else { 0.5 } }).collect();
         let br: Vec<f32> = rows.iter().map(|r| { let b = st.get(&r.0).map(|x| x.2).unwrap_or(0); if sets > 0 { b as f32 / sets as f32 } else { 0.0 } }).collect();
-        let (p_wr, p_br) = (percentile_ranks(&wr), percentile_ranks(&br));
+        let p_br = percentile_ranks(&br);
         let a = c.live_weight.clamp(0.0, 1.0);
         let bw = c.winban.clamp(0.0, 1.0);
-        for i in 0..n { let emp = bw * p_wr[i] + (1.0 - bw) * p_br[i]; scores[i] = (1.0 - a) * rows[i].2 + a * emp; }
+        let mix = |wr: &[f32]| -> Vec<f32> { let p_wr = percentile_ranks(wr); (0..n).map(|i| (1.0 - a) * rows[i].2 + a * (bw * p_wr[i] + (1.0 - bw) * p_br[i])).collect() };
+        scores = mix(&wr);
         live_note = if ko() { format!(" · 성적 {}대회 {}세트", comps, sets) } else { format!(" · results: {} competitions, {} sets", comps, sets) };
-    }
-    // 컷오프
-    let mut tiers: Vec<(String, &str)> = Vec::new();
-    if c.cross >= 0.5 {
-        let gr = percentile_ranks(&scores);
-        for i in 0..n { tiers.push((rows[i].0.clone(), cut(&c, 1.0 - gr[i]))); }
-    } else {
-        let mut buckets: [Vec<(usize, f32)>; 6] = Default::default();
-        for i in 0..n { buckets[rows[i].1].push((i, scores[i])); }
-        for b in buckets.iter_mut() {
-            b.sort_by(|x, y| y.1.partial_cmp(&x.1).unwrap_or(std::cmp::Ordering::Equal));
-            let m = b.len().max(1) as f32;
-            for (j, (i, _)) in b.iter().enumerate() { tiers.push((rows[*i].0.clone(), cut(&c, (j as f32 + 0.5) / m))); }
+        if c.per_line >= 0.5 {
+            let tl = std::time::Instant::now();
+            let (ls, lane_sets) = lane_stats(ctx, &rids);
+            log(&format!("[t][server] lane_stats {}ms · {}/{}세트", tl.elapsed().as_millis(), lane_sets, rids.len()));
+            if lane_sets > 0 {
+                by_lane = Some((0..5).map(|l| {
+                    let lw: Vec<f32> = rows.iter().enumerate().map(|(i, r)| ls.get(&r.0).map(|x| lane_wr(wr[i], x, l, k)).unwrap_or(wr[i])).collect();
+                    tier_list(&c, &cats, &mix(&lw))
+                }).collect());
+            }
         }
     }
+    // 컷오프
+    let tiers = tier_list(&c, &cats, &scores);
     // 쓰기: 기존 맵 병합
     // ★0.8.0 라인별 티어: 게임은 Team.champion_line_tiers(HashMap<String,[ChampionTier;5]> · JSON {"챔프":["S","S","S","S","S"]})만 쓴다.
     //   구 "champion_tiers"(=legacy_champion_tiers)는 세이브 로드 때 0x16d5e10 이 line 에 없는 챔프만 [t;5] 로 옮기고 비운다 → 거기에 쓰면 화면·AI 에 안 보임.
-    //   이 모드는 챔프당 티어 1개라 다섯 라인에 같은 값을 쓴다(라인별 차등 없음 — 한계 = REPORT 03). 근거 = mods_report\custom_tier_assignment\RE\2026-12-09_0.8.0-라인별티어-영향.md
+    //   「라인별 티어」 켬(기본) = 그 라인 승률로 라인마다 따로 · 끔이거나 라인 성적이 없으면 다섯 칸에 같은 값(구 동작). 근거 = mods_report\custom_tier_assignment\RE\2026-12-09_0.8.0-라인별티어-영향.md
     let cur = ctx.team_get_json(team, "champion_line_tiers").unwrap_or_else(|| "{}".into());
     let mut map: serde_json::Map<String, Value> = serde_json::from_str::<Value>(&cur).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
     let mut cnt = [0usize; 5];
-    for (name, tier) in &tiers {
-        map.insert(name.clone(), Value::Array(vec![Value::String(tier.to_string()); 5]));
-        cnt[match *tier { "S" => 0, "A" => 1, "B" => 2, "C" => 3, _ => 4 }] += 1;
+    let mut split = 0usize; // 라인마다 티어가 다른 챔피언 수
+    for (i, r) in rows.iter().enumerate() {
+        let five: Vec<&str> = (0..5).map(|l| by_lane.as_ref().map(|b| b[l][i]).unwrap_or(tiers[i])).collect();
+        if five.iter().any(|x| *x != five[0]) { split += 1; }
+        map.insert(r.0.clone(), Value::Array(five.iter().map(|x| Value::String(x.to_string())).collect()));
+        cnt[match tiers[i] { "S" => 0, "A" => 1, "B" => 2, "C" => 3, _ => 4 }] += 1;
     }
+    if by_lane.is_some() { live_note.push_str(&if ko() { format!(" · 라인별로 다름 {}개", split) } else { format!(" · {} differ by lane", split) }); }
     let body = Value::Object(map).to_string();
     let ok = ctx.team_set_json(team, "champion_line_tiers", &body);
     log(&format!("[server] champion_line_tiers set_json ok={} {}B", ok, body.len()));
@@ -673,7 +746,7 @@ mod tests {
     use super::*;
     const KEYS: &[&str] = &["classify", "settings", "color_on", "color_off", "title", "sec_cutoff", "desc_cutoff", "cut_s", "cut_a", "cut_b", "cut_c", "sec_weights", "desc_weights",
         "damage", "hp", "defence", "mr", "move", "as", "range", "sec_level", "desc_level", "level", "sec_method", "desc_method", "cross", "cross_cat", "cross_all", "auto", "on", "off",
-        "sec_live", "desc_live", "live_weight", "winban", "patch_mode", "patch_cur", "patch_all", "reset", "hint", "err_panic", "err_no_champ", "err_no_team", "sync_later"];
+        "sec_live", "desc_live", "live_weight", "winban", "patch_mode", "patch_cur", "patch_all", "per_line", "reset", "hint", "err_panic", "err_no_champ", "err_no_team", "sync_later"];
     fn hangul(s: &str) -> bool { s.chars().any(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c)) }
     /// 정적 상태(LANG_KO)를 바꾸므로 테스트 하나에 몰아 둔다.
     #[test]
@@ -685,5 +758,30 @@ mod tests {
         for &k in KEYS { assert!(!t(k).is_empty() && !hangul(t(k)), "en {k}: {}", t(k)); }
         assert!(!hangul(&panel_src()), "패널 소스에 한글");
         LANG_KO.store(true, Ordering::Relaxed);
+    }
+    #[test]
+    fn lane_tiers() {
+        let v: Value = serde_json::from_str(r#"[{"champion":"a","position":"Bottom"},{"champion":"b","position":"Support"},{"champion":"c","position":"??"},{"position":"Top"}]"#).unwrap();
+        let mut rows = Vec::new(); lane_rows(&v, true, &mut rows);
+        assert_eq!(rows, vec![("a".to_string(), 3, true), ("b".to_string(), 4, true)]);
+        lane_rows(&Value::Null, true, &mut rows); assert_eq!(rows.len(), 2);
+        // 안 뛴 라인과 한 라인에서만 뛴 챔피언 = 전체 승률 그대로(승률이 낮아도 주 라인이 안 뛴 라인보다 깎이지 않는다)
+        let only_bot = [(0, 0), (0, 0), (0, 0), (30, 100), (0, 0)];
+        assert!((0..5).all(|l| (lane_wr(0.35, &only_bot, l, 20.0) - 0.35).abs() < 1e-6));
+        assert_eq!(lane_wr(0.5, &[(0, 0); 5], 2, 0.0), 0.5);
+        // 두 라인에서 뛰면 잘 되는 라인은 위, 안 되는 라인은 아래. 판수가 적으면 조금만 움직인다.
+        let two = [(60, 100), (0, 0), (40, 100), (0, 0), (0, 0)];
+        assert!((lane_wr(0.5, &two, 0, 20.0) - (0.5 + 100.0 / 120.0 * 0.1)).abs() < 1e-5);
+        assert!(lane_wr(0.5, &two, 2, 20.0) < 0.5 && lane_wr(0.5, &two, 1, 20.0) == 0.5);
+        let few = [(1, 1), (0, 0), (50, 101), (0, 0), (0, 0)];
+        assert!(lane_wr(0.5, &few, 0, 20.0) < 0.53);
+        // 줄 세우기: 점수 순서대로 등급, 결과는 입력 순서. 직업별은 직업 안에서만 비교.
+        let mut c = Config::default(); c.cross = 0.0;
+        let sc: Vec<f32> = (0..10).map(|i| i as f32).collect();
+        assert_eq!(tier_list(&c, &[0; 10], &sc), vec!["D", "D", "C", "C", "B", "B", "B", "A", "A", "S"]);
+        assert_eq!(tier_list(&c, &[0, 1], &[0.0, 1.0]), vec!["B", "B"]);
+        // 설정 왕복 · 옛 설정(항목 없음)은 켬
+        c.per_line = 0.0; assert_eq!(Config::decode(&c.encode()).per_line, 0.0);
+        assert_eq!(Config::decode("cut_s=0.1").per_line, 1.0);
     }
 }

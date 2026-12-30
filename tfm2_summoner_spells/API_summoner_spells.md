@@ -1,6 +1,6 @@
 # Summoner Spells Public API
 
-Available in Summoner Spells v0.3.7 for TFM2 0.8.0 on Windows. This API lets other mods read spell state and targeting rules, toggle automatic casting per player, submit cast requests, and read damage events by spell. Resolve the optional C ABI exports from the loaded tfm2_summoner_spells.dll using `GetModuleHandleW` and `GetProcAddress`. Integrations built against v0.3.6 need to update their export lookups. The existing state, casting, manual-mode, and observed-damage signatures carry over.
+Available in Summoner Spells v0.3.8 for TFM2 0.8.1 on Windows. This API lets other mods read spell state and targeting rules, toggle automatic casting per player, submit cast requests, and read damage events by spell. Resolve the optional C ABI exports from the loaded tfm2_summoner_spells.dll using `GetModuleHandleW` and `GetProcAddress`. Integrations built against v0.3.6 need to update their export lookups. The existing state, casting, manual-mode, and observed-damage signatures carry over.
 
 ```rust
 extern "C" {

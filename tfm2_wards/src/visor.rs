@@ -3,18 +3,22 @@
 //!   협곡 0.8.0 판은 좌표→칸 변환 상수 271곳 중 259곳을 자기 축척(M=0x0103C8479676A2EB · 한 칸 64,581.8)으로 바꾸고,
 //!   시야 함수 0x1ba9f30 안의 팀0·팀1 시야판 검사 블록(0x1baa96f·0x1baa9bc)을 자기 엔진 점프로 덮는다
 //!   → 시야판 +1 만으로는 협곡에서 개체가 안 보이게 된다 + 칸 크기 32000 가정이 틀린다.
-//! ① 칸 크기: 게임 코드의 변환 명령 자체(0x1baa2ac `shr rax,s ; movabs rcx,M ; mul rcx`)를 읽어 게임과 같은 식으로 칸을 계산한다.
+//! ⚠위 주소는 0.8.0 것. 0.8.1 = 시야 함수 0x18a9c40 · 칸 변환 0x18aa104 · 판정 0x18aa4b1(보는 팀 비트를 한 바이트로 모은다).
+//!   협곡의 0.8.1 판이 이 함수를 어떻게 바꾸는지는 아직 모른다(미확인).
+//! ① 칸 크기: 게임 코드의 변환 명령 자체(0x18aa104 `shr rax,s ; movabs rcx,M ; mul rcx`)를 읽어 게임과 같은 식으로 칸을 계산한다.
 //!   cell = min(((x >> s) as u128 * M) >> 64, 29) · 한 칸(실수) = 2^(64+s)/M. 모양이 다르면 바닐라 값(32000)을 쓴다.
-//! ② 개체 시야 OR: 두 팀 시야 태그가 정해진 직후(0x1baa9e0 · 협곡 판정도 여기로 모인다)에 걸어,
-//!   그 개체 칸(게임이 이미 바꾼 칸 바이트)이 그 팀 와드 시야 칸이면 태그를 0(보임)으로 바꾼다. 은신 플래그 [ent+0x748] 가 켜진 개체는 그대로.
+//! ② 개체 시야 OR: 시야판 판정 직후(0x18aa4b1)에 걸어,
+//!   그 개체 칸(게임이 이미 바꾼 칸 번호)이 그 팀 와드 시야 칸이면 그 팀 비트를 켠다. 은신 개체는 게임이 이 자리를 건너뛴다.
 //!   경기(World)마다 칸 표가 따로 — 여러 스레드가 경기를 동시에 돌린다.
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
 
-const RVA_CELL: usize = 0x1baa2ac;
-const RVA_MERGE: usize = 0x1baa9e0;
-/// 0x1baa9e0 원래 15B = mov [r14],rsi ; mov rcx,[rbp+0x30] ; mov [r14+8],rcx ; mov rcx,[rbp+0x50]
-const MERGE_ORIG: [u8; 15] = [0x49, 0x89, 0x36, 0x48, 0x8b, 0x4d, 0x30, 0x49, 0x89, 0x4e, 0x08, 0x48, 0x8b, 0x4d, 0x50];
-const ENT_HIDDEN: usize = 0x748;
+const RVA_CELL: usize = 0x18aa104;
+const RVA_MERGE: usize = 0x18aa4b1;
+/// 0x18aa4b1 원래 15B = and r9d,1 ; lea ecx,[r8+r9*2] ; or r13b,[rbp+0x30] ; or r13b,cl (r13b = 이 개체를 보는 팀 비트 · 복귀 0x18aa4c0)
+///   은신(개체 표 +0x10 비트 2)인 개체는 게임이 0x18aa477 에서 이 자리를 건너뛰므로 따로 안 거른다.
+const MERGE_ORIG: [u8; 15] = [0x41, 0x83, 0xe1, 0x01, 0x43, 0x8d, 0x0c, 0x48, 0x44, 0x0a, 0x6d, 0x30, 0x41, 0x08, 0xcd];
+/// 시야 함수가 쥔 World 포인터(rcx)는 SDK state 의 world 보다 0x2c0 안쪽이다(게임 0.8.1 부터)
+const WORLD_INNER: usize = 0x2c0;
 
 static M: AtomicU64 = AtomicU64::new(0x020C_49BA_5E35_3F7D);
 static S: AtomicU8 = AtomicU8::new(8);
@@ -86,24 +90,24 @@ pub fn release(i: usize) { WORLD[i].store(0, Relaxed); clear(i); }
 /// side 팀 와드 시야 칸 c 가 켜졌나(count>0)
 pub fn set(i: usize, side: usize, c: usize, on: bool) { if i < NSLOT && side < 2 && c < 900 { GRID[i][side * 900 + c].store(on as u8, Relaxed); } }
 
-/// 훅 스텁이 개체마다 부른다 — 반환 비트0 = 팀0 이 와드로 봄 · 비트1 = 팀1. 패닉·잠금 없음.
-unsafe extern "win64" fn ward_vis(world: usize, ent: usize, x: u64, y: u64) -> u32 {
-    if x >= 30 || y >= 30 { return 0; }
-    let c = (y * 30 + x) as usize;
+/// 훅 스텁이 개체마다 부른다(inner = 게임이 쥔 안쪽 World · cell = 게임이 구한 칸 번호 y*30+x) — 반환 비트0 = 팀0 이 와드로 봄 · 비트1 = 팀1. 패닉·잠금 없음.
+unsafe extern "win64" fn ward_vis(inner: usize, cell: u64) -> u32 {
+    if cell >= 900 { return 0; }
+    let (c, world) = (cell as usize, inner.wrapping_sub(WORLD_INNER));
     for i in 0..NSLOT {
         if WORLD[i].load(Relaxed) != world { continue; }
         let m = (GRID[i][c].load(Relaxed) != 0) as u32 | (((GRID[i][900 + c].load(Relaxed) != 0) as u32) << 1);
-        if m == 0 { return 0; }
-        if crate::mem::byte(ent + ENT_HIDDEN).unwrap_or(1) != 0 { return 0; }
-        OR_HITS.fetch_add(1, Relaxed);
+        if m != 0 { OR_HITS.fetch_add(1, Relaxed); }
         return m;
     }
     0
 }
 
-/// 0x1baa9e0 에 거는 스텁(스택 16 정렬 · 플래그·휘발 레지스터 보존 · rsi=팀0 태그 · rax=팀1 태그를 와드면 0 으로)
+/// 0x18aa4b1 에 거는 스텁: 원래 15B 를 먼저 하고 → 와드면 r13b(이 개체를 보는 팀 비트)에 OR.
+/// 스택 16 정렬 · 플래그·휘발 레지스터 보존. 개체 표 원소 = r11+r12 (칸 번호 u16 +0xc) · [rbp+0x48] = 안쪽 World.
 fn stub(func: usize, ret: usize) -> Vec<u8> {
     let mut c: Vec<u8> = vec![];
+    c.extend_from_slice(&MERGE_ORIG);
     c.push(0x9c); // pushfq
     c.extend_from_slice(&[0x48, 0x81, 0xec, 0xc8, 0, 0, 0]); // sub rsp,0xc8
     c.extend_from_slice(&[0x48, 0x89, 0x44, 0x24, 0x20, 0x48, 0x89, 0x4c, 0x24, 0x28, 0x48, 0x89, 0x54, 0x24, 0x30]); // rax rcx rdx
@@ -111,25 +115,23 @@ fn stub(func: usize, ret: usize) -> Vec<u8> {
     c.extend_from_slice(&[0xf3, 0x0f, 0x7f, 0x44, 0x24, 0x60, 0xf3, 0x0f, 0x7f, 0x4c, 0x24, 0x70]); // xmm0 xmm1
     c.extend_from_slice(&[0xf3, 0x0f, 0x7f, 0x94, 0x24, 0x80, 0, 0, 0, 0xf3, 0x0f, 0x7f, 0x9c, 0x24, 0x90, 0, 0, 0]); // xmm2 xmm3
     c.extend_from_slice(&[0xf3, 0x0f, 0x7f, 0xa4, 0x24, 0xa0, 0, 0, 0, 0xf3, 0x0f, 0x7f, 0xac, 0x24, 0xb0, 0, 0, 0]); // xmm4 xmm5
-    c.extend_from_slice(&[0x48, 0x8b, 0x8d, 0x88, 0, 0, 0]); // mov rcx,[rbp+0x88] (World)
-    c.extend_from_slice(&[0x49, 0x8d, 0x56, 0x80]); // lea rdx,[r14-0x80] (개체)
-    c.extend_from_slice(&[0x46, 0x0f, 0xb6, 0x44, 0x93, 0xfd]); // movzx r8d, byte [rbx+r10*4-3] (x칸)
-    c.extend_from_slice(&[0x46, 0x0f, 0xb6, 0x4c, 0x93, 0xfe]); // movzx r9d, byte [rbx+r10*4-2] (y칸)
+    c.extend_from_slice(&[0x48, 0x8b, 0x4d, 0x48]); // mov rcx,[rbp+0x48] (안쪽 World)
+    c.extend_from_slice(&[0x43, 0x0f, 0xb7, 0x54, 0x23, 0x0c]); // movzx edx, word [r11+r12+0xc] (칸 번호)
     c.extend_from_slice(&[0x48, 0xb8]); c.extend_from_slice(&func.to_le_bytes()); c.extend_from_slice(&[0xff, 0xd0]); // call
-    c.extend_from_slice(&[0x41, 0x89, 0xc3]); // mov r11d,eax
+    c.extend_from_slice(&[0x41, 0x08, 0xc5]); // or r13b,al
     c.extend_from_slice(&[0xf3, 0x0f, 0x6f, 0x44, 0x24, 0x60, 0xf3, 0x0f, 0x6f, 0x4c, 0x24, 0x70]);
     c.extend_from_slice(&[0xf3, 0x0f, 0x6f, 0x94, 0x24, 0x80, 0, 0, 0, 0xf3, 0x0f, 0x6f, 0x9c, 0x24, 0x90, 0, 0, 0]);
     c.extend_from_slice(&[0xf3, 0x0f, 0x6f, 0xa4, 0x24, 0xa0, 0, 0, 0, 0xf3, 0x0f, 0x6f, 0xac, 0x24, 0xb0, 0, 0, 0]);
     c.extend_from_slice(&[0x48, 0x8b, 0x44, 0x24, 0x20, 0x48, 0x8b, 0x4c, 0x24, 0x28, 0x48, 0x8b, 0x54, 0x24, 0x30]); // rax rcx rdx
-    c.extend_from_slice(&[0x4c, 0x8b, 0x44, 0x24, 0x38, 0x4c, 0x8b, 0x4c, 0x24, 0x40, 0x4c, 0x8b, 0x54, 0x24, 0x48]); // r8 r9 r10
-    c.extend_from_slice(&[0x41, 0xf6, 0xc3, 0x01, 0x74, 0x02, 0x31, 0xf6]); // test r11b,1 ; jz +2 ; xor esi,esi
-    c.extend_from_slice(&[0x41, 0xf6, 0xc3, 0x02, 0x74, 0x02, 0x31, 0xc0]); // test r11b,2 ; jz +2 ; xor eax,eax
-    c.extend_from_slice(&[0x4c, 0x8b, 0x5c, 0x24, 0x50]); // r11
+    c.extend_from_slice(&[0x4c, 0x8b, 0x44, 0x24, 0x38, 0x4c, 0x8b, 0x4c, 0x24, 0x40, 0x4c, 0x8b, 0x54, 0x24, 0x48, 0x4c, 0x8b, 0x5c, 0x24, 0x50]); // r8 r9 r10 r11
     c.extend_from_slice(&[0x48, 0x81, 0xc4, 0xc8, 0, 0, 0]); // add rsp,0xc8
     c.push(0x9d); // popfq
-    c.extend_from_slice(&MERGE_ORIG);
     c.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]); c.extend_from_slice(&ret.to_le_bytes());
     c
+}
+#[cfg(test)]
+mod tests {
+    #[test] fn stub_bytes() { let c = super::stub(0x1122_3344_5566, 0x7788_99aa_bbcc); assert!(c.len() < 512); println!("STUB {}", c.iter().map(|b| format!("{b:02x}")).collect::<String>()); }
 }
 
 /// 설치(게임 시작 때 한 번) — 결과 한 줄

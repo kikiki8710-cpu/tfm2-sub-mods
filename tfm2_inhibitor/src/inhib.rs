@@ -204,14 +204,13 @@ unsafe fn make_template(src: usize, from_twin: bool, hp_pct: u64) -> Option<usiz
     let f_clone = FN_CLONE.load(Ordering::Relaxed);
     let f_recalc = FN_RECALC.load(Ordering::Relaxed);
     if f_clone == 0 || f_recalc == 0 { return None; }
-    let buf: Box<[u64; ENT_STRIDE / 8]> = Box::new([0u64; ENT_STRIDE / 8]);
-    let b = Box::into_raw(buf) as usize; // 의도적 누수(엔티티 drop 을 돌리지 않는다)
+    let b = EntBuf::new_raw(); // 의도적 누수(엔티티 drop 을 돌리지 않는다)
     core::mem::transmute::<usize, FnClone>(f_clone)(b as *mut u8, src as *const u8);
     if from_twin {
         let ok = wr_u8(b + E_TW_TY, TY_TWIN_A)
             && wr_u64(b + E_TW_STATE, 0) && wr_u64(b + E_TW_NEAREST, 0) && wr_u64(b + E_TW_CD, 0)
             && wr_u64(b + E_TW_LASTHIT, u64::MAX) && wr_u64(b + E_LAST_ATK_TAG, 0)
-            && wr_u64(b + E_DMG_WIN, 0) && wr_u64(b + E_DMG_WIN + 8, 0) && wr_u64(b + E_DMG_WIN + 0x10, 0) && wr_u64(b + E_DMG_WIN + 0x18, 0)
+            && wr_u64(b + E_DMG_WIN, 0) && wr_u64(b + E_DMG_WIN + 8, 0) && wr_u64(b + E_INVIS_TICK, 0) && wr_u64(b + E_BLOCK_TICK, 0)
             && wr_bytes(b + E_ATK_TYPE, &[0u8; 4]);
         if !ok { return None; }
         if hp_pct != 100 && hp_pct > 0 {
@@ -224,6 +223,13 @@ unsafe fn make_template(src: usize, from_twin: bool, hp_pct: u64) -> Option<usiz
     wr_u8(b + E_CAN_TARGET, 0);
     wr_u8(b + E_DIRTY, 1);
     core::mem::transmute::<usize, FnRecalc>(f_recalc)(b);
+    if from_twin {
+        // ★0.8.1: 버프·CC 등이 하나도 없는 개체는 MOBATICK 이 포탑 갱신을 안에 펼쳐(인라인) 처리해 TOWER_UPDATE 훅을 안 거친다
+        //   (= 억제기가 공격한다). 효과가 전부 0 인 영구 버프를 하나 달아 늘 함수 호출 경로로 가게 한다. 복제·재생성에도 따라간다.
+        let f_buff = FN_ADD_BUFF.load(Ordering::Relaxed);
+        if f_buff == 0 { return None; }
+        core::mem::transmute::<usize, FnAddBuff>(f_buff)(b, make_buff(KEEP_BUFF_NAME, 0, 0, 0, 0, 0).as_ptr());
+    }
     let mx = rd_u64(b + E_MAX_HP)?;
     wr_u64(b + E_HP, mx);
     Some(b)
@@ -234,17 +240,15 @@ unsafe fn spawn_from(w: usize, tmpl: usize, pos: (u64, u64)) -> Option<u64> {
     let f_clone = FN_CLONE.load(Ordering::Relaxed);
     let f_add = FN_ADD_ENTITY.load(Ordering::Relaxed);
     if f_clone == 0 || f_add == 0 || !ptr_ok(tmpl) { return None; }
-    let mut buf: Box<[u64; ENT_STRIDE / 8]> = Box::new([0u64; ENT_STRIDE / 8]);
-    let b = buf.as_mut_ptr() as usize;
+    let b = EntBuf::new_raw();
     core::mem::transmute::<usize, FnClone>(f_clone)(b as *mut u8, tmpl as *const u8);
     wr_u64(b + E_POS_X, pos.0);
     wr_u64(b + E_POS_Y, pos.1);
     wr_u8(b + E_CAN_TARGET, 0);
-    let mx = rd_u64(b + E_MAX_HP)?;
-    wr_u64(b + E_HP, mx);
+    if let Some(mx) = rd_u64(b + E_MAX_HP) { wr_u64(b + E_HP, mx); }
     let id = core::mem::transmute::<usize, FnAddEntity>(f_add)(w, b as *mut u8);
-    // add_entity 가 move 했다 — buf 는 바이트만 해제([u64] 는 drop 동작 없음)
-    drop(buf);
+    // add_entity 가 move 했다 — 버퍼는 바이트만 해제
+    EntBuf::free_raw(b);
     Some(id)
 }
 
@@ -525,10 +529,12 @@ unsafe fn spawn_buffed(w: usize, b: usize, buf: &[u8; BUFF_SIZE]) -> bool {
     core::mem::transmute::<usize, FnAddBuff>(f_buff)(b, buf.as_ptr()); // push + 재계산 + HP 비례
     if let Some(mx) = rd_u64(b + E_MAX_HP) { wr_u64(b + E_HP, mx); }
     core::mem::transmute::<usize, FnAddEntity>(f_add)(w, b as *mut u8);
-    drop(Box::from_raw(b as *mut [u64; ENT_STRIDE / 8]));
+    EntBuf::free_raw(b);
     true
 }
 pub const SUPER_BUFF_NAME: &[u8] = b"inhibitor_super_minion";
+/// 억제기 자신에게 다는 효과 0 영구 버프(0.8.1 — make_template 주석)
+pub const KEEP_BUFF_NAME: &[u8] = b"inhibitor_keep";
 /// 영구 버프(BuffState 0x120) — 공격·체력 배율 %, 방어·마저 가산, 충돌 크기 %
 fn make_buff(name: &[u8], atk: i32, hp: i32, def: i32, mr: i32, radius: i32) -> [u8; BUFF_SIZE] {
     let mut b = [0u8; BUFF_SIZE];
@@ -624,8 +630,7 @@ pub unsafe fn after_spawn_minion(out: usize, tick: u64) {
     let f_clone = FN_CLONE.load(Ordering::Relaxed);
     if f_clone == 0 { return; }
     // out 은 원본이 다 쓴 완성 엔티티 — 그대로 복제해 두고(원본 미니언은 손대지 않음) 다음 틱 pre 에 버프 붙여 삽입
-    let buf: Box<[u64; ENT_STRIDE / 8]> = Box::new([0u64; ENT_STRIDE / 8]);
-    let b = Box::into_raw(buf) as usize;
+    let b = EntBuf::new_raw();
     core::mem::transmute::<usize, FnClone>(f_clone)(b as *mut u8, out as *const u8);
     with_state(w, |s| s.pending[t][l] = b);
 }

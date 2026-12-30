@@ -18,7 +18,8 @@ Layout {
         season_body: &[0x4d, 0x8d, 0x7e, 0xff, 0x49, 0x83, 0xff, 0x07, 0x76, 0x06, 0x41, 0xbf, 0x07, 0, 0, 0, 0x4b, 0x8b, 0x1c, 0xfa],
         rank_core: 0x1cfbe80, rank_core_calls: &[0x17eb651],
         cup_rank: 0, cup_prize_call: 0, // 0.7.4 에서는 안 찾았다(게임 그대로)
-        rank_view: 0x308a5d0, rank_view_calls: &[0x267d58a, 0x267d5c9], rank_view_closure: false,
+        rank_view: 0x308a5d0, rank_view_calls: &[0x267d58a, 0x267d5c9],
+        rank_view_prologue: [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53],
         panel_league: 0x2e6da8a, // in 0x2e6d5e0 — mov r14,[rcx+rax*8-8]
         panel_league_bytes: [0x48, 0x8b, 0x8f, 0x48, 0xff, 0xff, 0xff, 0x4c, 0x8b, 0x74, 0xc1, 0xf8],
         panel_cup: 0x2e6e417, // mov rbx,[rcx+rax*8-8]
@@ -35,5 +36,5 @@ Layout {
         // create 진입 [rbp+0xa90]=진입 rsp+0x38 · 점프테이블 0x431d7a8 태그1 → 0x2e578a3 `mov rbx,[rdx+8]`(LC id) → LC 표(+0xf0f0·0xe0) → rank_len 0x2e57cb3 (0.8.0b 와 같은 모양)
         rank_create: 0x2e54c90, rank_create_call: 0x974a3a,
         // 클라 경기 사본 갱신은 0.7.4 에서 안 찾았다 → 끔(껐다 켜기 안내)
-        client_data_get: 0, client_match_find: 0, client_match_map: 0,
+        client_data_get: 0, client_match_find: 0, client_data_rc: 0, client_match_map: 0,
     }

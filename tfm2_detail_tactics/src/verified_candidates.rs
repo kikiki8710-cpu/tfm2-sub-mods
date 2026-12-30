@@ -12,8 +12,8 @@ pub(crate) fn ops_radius_squared(_: &Frame,v:i64)->Option<u64>{
     let r=ops_valid(v,1000,2_000_000)?;Some(r*r)
 }
 
-pub(crate) fn ops_camp_tps(f:&Frame,v:i64)->Option<u64>{
-    Some(f.scalar(Src::Mem(1,0x12f8))?.wrapping_mul(ops_valid(v,0,10)?))
+pub(crate) fn ops_camp_tps(f:&Frame,v:i64)->Option<u64>{ // 0.8.1: 월드 rcx→rdx(0x11edb90 add rdi,[rdx+0x12f8] · 창판정 G5)
+    Some(f.scalar(Src::Mem(2,0x12f8))?.wrapping_mul(ops_valid(v,0,10)?))
 }
 
 pub(crate) fn ops_gather_square(f:&Frame,v:i64)->Option<u64>{
@@ -37,10 +37,12 @@ pub(crate) fn ops_gather_square(f:&Frame,v:i64)->Option<u64>{
 /// 0.7.1: 창 0x10b2318 `lea rcx,[r12+0xa]` — 점수가 r12 (0.7.0 = rsi). 이름은 targets 호환으로 유지.
 pub(crate) fn combat_rsi_add(f: &crate::micro::Frame, v: i64) -> Option<u64> {
     if !(0..=1000).contains(&v) { return None; }
-    Some(f.reg(6)?.wrapping_add(v as u64)) // 0.8.0 원점수 rsi(0.8.0b r12 · 0.8.0 창판정 G1)
+    Some(f.reg(12)?.wrapping_add(v as u64)) // 0.8.1 원점수 r12(0x109e4fa lea rcx,[r12+0xa] · 창판정 G1) · 0.8.0 원점수 rsi(0.8.0b r12 · 0.8.0 창판정 G1)
 }
 
 /// 0.8.0 #97 champion_ultimate_waste_penalty 재설계: 감점 명령 add r8,-0x1e 앞(W1·W2)에서 r8 += 30-v → 최종 r8 = 원점수 - v(0.8.0 창판정 G1).
+/// 0.8.1: 감점 명령 자체(0x109ece3 add rbx,-0x1e)를 창으로 잡아 combat_negative 를 쓴다 — 이 콜백은 더 안 쓴다.
+#[allow(dead_code)]
 pub(crate) fn ult_waste_delta(_f: &crate::micro::Frame, v: i64) -> Option<u64> {
     if !(0..=1000).contains(&v) { return None; }
     Some((30i64 - v) as u64)

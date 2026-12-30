@@ -12,9 +12,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 pub const GAME_VER: &str = "0.6.2";
-pub const RVA_UPDATE: usize = 0x253da70;
+pub const RVA_UPDATE: usize = 0x3213dd0;
 pub const PROL_UPDATE: [u8; 12] = [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53];
-pub const OFF_RULE: usize = 0xe6; // ★0.8.0 +0x18(UPDATE 0x253da70 · SELECT_SWAP 0x24125d0 adiff · 생성자 0x24f4540 `mov r8d,0x4d8`)
+pub const OFF_RULE: usize = 0xe6; // ★0.8.1 씬 칸 전부 불변(생성자 0x31d7920 명령 차이 0 · 크기 0x4d8 · UPDATE 0x3213dd0 변위 개수 같음) // ★0.8.0 +0x18(UPDATE 0x253da70 · SELECT_SWAP 0x24125d0 adiff · 생성자 0x24f4540 `mov r8d,0x4d8`)
 pub const OFF_PICK1: usize = 0x180; // ★0.8.0 +0x18(UPDATE pick1/pick2/T1 분기 0x2549bb1)
 pub const OFF_PICK2: usize = 0x198; // ★0.8.0 +0x18
 pub const OFF_ORDER_A: usize = 0x1b0; // ★0.8.0 +0x18

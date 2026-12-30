@@ -12,13 +12,14 @@
 //! ⚠ 게임 버전이 바뀌면 이 상수들부터 다시 확인할 것.
 
 // 0.8.0 정식(2026-12-09 G2): MRD 머리에 0x10 필드가 새로 생겨 전 필드 +0x10(clone 0x31d2990) · 선수 0x270 은 그대로(clone 0x2343e90 명령 동일)
-pub const MRD_SIZE: usize = 0x368;
-pub const ROSTERS: [usize; 2] = [0x40, 0x58];
-pub const VERSION: usize = 0x70;
-pub const ID: usize = 0x338;
-pub const TEAMS: [usize; 2] = [0x340, 0x348];
-pub const SEED: usize = 0x350;
-pub const BRIEF: usize = 0x361;
+// 0.8.1(2026-12-30): MRD 머리에 0x20 필드가 새로 끼어 +0x10 이후 전 필드 +0x20(clone 0x31d2990 → 0x2c43440) · 선수 0x270 그대로(0x2343e90 → 0x242ff80 명령 동일)
+pub const MRD_SIZE: usize = 0x388;
+pub const ROSTERS: [usize; 2] = [0x60, 0x78];
+pub const VERSION: usize = 0x90;
+pub const ID: usize = 0x358;
+pub const TEAMS: [usize; 2] = [0x360, 0x368];
+pub const SEED: usize = 0x370;
+pub const BRIEF: usize = 0x381;
 pub const ATH: usize = 0x270;
 pub const ATH_ITEMS: usize = 0x18;
 pub const ATH_BLOCK: usize = 0xc0;

@@ -77,7 +77,7 @@ const PATCHES: &[Patch] = &[
     //   sub rax,5 @0xf3411a(imm8 +3)·+0x710 stamina 되쓰기 유일확정·orig 05 실측MATCH.
     // 0.5.2: ~~0.5.1 0xf3411d~~ → 0xe93b2d. 컨테이너(서버핸들러) 0xf1d2c0→0xe7ccd0(cos=1.0000·align=0.9994·
     //   28056→28038 instr·big-fn 유일후보) 후 명령어 difflib 정렬 instr#17396→#17396, `sub rax,5` 동일·orig 05 실측 MATCH.
-    Patch { name: "no_stamina_cost", rva: 0x313acd0,   // ★0.5.5(구0.5.4=0x20ecf0c) 마스크시그 k=1 유일·orig 05 실측·cont5=0x216e870 // 0.5.4(구0.5.3=0x17f6f44) `sub rax,5` imm
+    Patch { name: "no_stamina_cost", rva: 0x2b8d297, // ★0.8.1 `sub rcx,5` 0x2b8d294 +3 (체력 칸 +0x618 그대로)   // ★0.5.5(구0.5.4=0x20ecf0c) 마스크시그 k=1 유일·orig 05 실측·cont5=0x216e870 // 0.5.4(구0.5.3=0x17f6f44) `sub rax,5` imm
             orig: &[0x05], fixed: &[0x00] },
     // (2a) 일일 무제한 [서버+클라 공유]: 잔여계산 함수(remaining=max(0,5-count))를 통째
     //     `mov eax,5; ret`로 대체 → 항상 5회 남음. 클라 UI게이트 + 서버 재검사#1 동시통과.
@@ -97,20 +97,20 @@ const PATCHES: &[Patch] = &[
     //   레코드 write(reset/increment) 경로는 0x9d67a3/0x9d6c9b/0x9d6cb4 별도 주소 = 카운터 기록 무영향.
     //   서버 권위 게이트는 daily_inc_gate(아래)가 담당 — 0x17f239c 실측 재검증 PASS(cmp rax,4·+0x1d0/+0x1dc 문맥).
     // 사이트 A: 클러스터 0x18d9411~(추정: comp_test 팝업/툴팁), cmove @0x18d9436.
-    Patch { name: "dr_inline_a", rva: 0x23cb55e,   // ★0.5.5(구0.5.4=0x2306164) 마스크시그 k=1·orig 4c0f44e2·cont5=0x1a8aa10 // 0.5.4 재핀(구0.5.3=0x18d9436)
+    Patch { name: "dr_inline_a", rva: 0x308210e, // ★0.8.1   // ★0.5.5(구0.5.4=0x2306164) 마스크시그 k=1·orig 4c0f44e2·cont5=0x1a8aa10 // 0.5.4 재핀(구0.5.3=0x18d9436)
             orig: &[0x4c, 0x0f, 0x44, 0xe2],       // cmove r12,rdx
             fixed: &[0x0f, 0x1f, 0x40, 0x00] },    // 4B nop → used=0(xor r12d 선행)
     // 사이트 B: ★진짜 클라 게이트(2차 스윕 디컴 확정) — `if(4<count && rec_id==outer_id) ok=0` 후
     //   `[node+0x261]=!ok`(run 버튼)·`[open_tactics+0x261]`에 같은 r13b 공유 → 한 방에 둘 다 해제.
-    Patch { name: "dr_inline_b", rva: 0x23d61a6,   // ★0.5.5(구0.5.4=0x2310c86) 마스크시그 k=1·orig 4120c5·cont5=0x1a95570(=CGATE) // 0.5.4 재핀(구0.5.3=0x18e3fd6)
+    Patch { name: "dr_inline_b", rva: 0x308a696, // ★0.8.1   // ★0.5.5(구0.5.4=0x2310c86) 마스크시그 k=1·orig 4120c5·cont5=0x1a95570(=CGATE) // 0.5.4 재핀(구0.5.3=0x18e3fd6)
             orig: &[0x41, 0x20, 0xc5],             // and r13b,al (exhausted 플래그 합성)
             fixed: &[0x45, 0x30, 0xed] },          // xor r13b,r13b → exhausted=0, 직후 je 항상 taken
     // ~~사이트 C: RUN 핸들러 0x18f18c7 cmove~~ → ★제거(2026-07-30 2차 스윕): 게이트가 아니라
     //   클라가 요청 페이로드에 넣는 **시드 성분**(seed = (used|X<<32) ^ epoch_ms)이었음.
     //   서버는 자기 레코드로 판정하므로 무의미 + 시드 변화 부작용 회피 위해 원본 유지.
     // 사이트 D: 버튼 빌더A 컨테이너 0x19866f0(앵커) 내부, cmove @0x1987a3d — 버튼 회색화의 실체.
-    Patch { name: "dr_inline_d", rva: 0x25208b4,   // ★0.5.5(구0.5.4=0x23ce6bc) 마스크시그 k=1·orig 4c0f44f8·cont5=0x1afcc20 // 0.5.4 재핀(구0.5.3=0x1987a3d)
-            orig: &[0x4c, 0x0f, 0x44, 0xf8],       // ★0.7.0 cmove r15,rax(r14→r15 재배정 · `xor r15d,r15d; cmp r14d,r12d; cmove r15,rax` · RE 2026-10-28_0.7.0-재핀판정) // ★0.6.5 4c0f44f0 cmove r14,rax(레지스터 재배정 · `xor r14d,r14d; cmp r12d,r15d; cmove r14,rax` · RE 2026-10-21_0.6.5-재핀판정) // ~0.6.4 cmove r15,rax(4c0f44f8)
+    Patch { name: "dr_inline_d", rva: 0x31fb775, // ★0.8.1 `xor r14d,r14d; cmp r13d,r12d; cmove r14,rax`   // ★0.5.5(구0.5.4=0x23ce6bc) 마스크시그 k=1·orig 4c0f44f8·cont5=0x1afcc20 // 0.5.4 재핀(구0.5.3=0x1987a3d)
+            orig: &[0x4c, 0x0f, 0x44, 0xf0],       // ★0.8.1 cmove r14,rax (0.8.0 까지 r15)
             fixed: &[0x0f, 0x1f, 0x40, 0x00] },
     // ★★2026-08-08 신규 — **훈련 패널의 조합테스트 진입 버튼(5v5 / 라인전) 일일게이트**.
     //   증상: 테스트를 돌리고 나면 그 버튼이 회색이 되어 **팝업 자체를 못 연다**(툴팁 "오늘 …
@@ -122,9 +122,9 @@ const PATCHES: &[Patch] = &[
     //   부작용 없음: `and`가 세운 플래그는 바로 다음 `cmp rbx,0xa`가 덮고, `al`은 직후 `mov eax,1`로 사망.
     //   실행 자체는 팝업 사전게이트(0x2310a90)와 서버 게이트가 독립 재검증하므로 OOB 위험도 없다.
     //   마이그 시그(.text 전역 1히트) = `45 39 E6 0F 94 C0 49 83 FD 05 0F 93 C1 20 C1` @0x23cead5(+0xD 지점).
-    Patch { name: "panel_btn_daily_gate", rva: 0x2520c05,   // ★0.5.5(구0.5.4=0x23ceae2) 마스크시그 k=1·orig 20c1·cont5=0x1afcc20
-            orig: &[0x20, 0xc1],                   // and cl, al   (cl = exhausted)
-            fixed: &[0x30, 0xc9] },                // xor cl, cl
+    Patch { name: "panel_btn_daily_gate", rva: 0x31fbacd, // ★0.8.1 판정 순서가 바뀜: dil=오늘 기록·r14b=횟수>=5 를 따로 만든 뒤 0x31fbaff `and dil,r14b` 로 합쳐 5v5(bl)·라인전(sil) 둘 다에 or. setae r14b → xor r14d,r14d (플래그는 바로 다음 cmp rax,2 가 덮음)   // ★0.5.5(구0.5.4=0x23ceae2) 마스크시그 k=1·orig 20c1·cont5=0x1afcc20
+            orig: &[0x41, 0x0f, 0x93, 0xc6],                   // ★0.8.1 setae r14b (횟수 5 이상) — 0.8.0 까지 and cl,al
+            fixed: &[0x45, 0x31, 0xf6, 0x90] },                // xor r14d,r14d; nop
     // (2b) 일일 무제한 [서버 증가게이트]: `cmp rax,4`(count) 의 imm8을 4→127 → 카운터가 5 이상이어도
     //     증가·수락 허용(사실상 무제한). 구 0x13e2327 → 신 0x13e4d07 (cmp rax,4 @0x13e4d04, imm8 +3).
     // 0.5.1: ghidra-re HIGH. cmp rax,4 @0xf2d10d(imm8 +3), +0x1d0 count·+0x1dc 마커=daily_remaining
@@ -136,7 +136,7 @@ const PATCHES: &[Patch] = &[
     //   cmp rax,imm8은 sign-extend라 ff=-1=unsigned max ⟹ jbe(unsigned) 항상 taken = 진짜 무제한.
     //   사이트 검증(2차): 명령 시작 0x17f2399 `48 83 f8 04`, imm8=+3=0x17f239c·전역 시퀀스 1히트(클론 없음)·
     //   no_stamina_cost와 같은 pdata 함수 0x17e0240..0x180924f = 라이브 확정.
-    Patch { name: "daily_inc_gate", rva: 0x31353b9,   // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 구0.5.8=0x1a435d9 · cmp rax,4 전역 1히트 //   // ★0.5.5(구0.5.4=0x20e8246) 마스크시그 k=1·orig 04·cont5=0x216e870 // 0.5.4(구0.5.3=0x17f239c) `cmp rax,4` imm
+    Patch { name: "daily_inc_gate", rva: 0x2b87cb2, // ★0.8.1 `cmp rax,4; jbe` 0x2b87caf +3   // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 구0.5.8=0x1a435d9 · cmp rax,4 전역 1히트 //   // ★0.5.5(구0.5.4=0x20e8246) 마스크시그 k=1·orig 04·cont5=0x216e870 // 0.5.4(구0.5.3=0x17f239c) `cmp rax,4` imm
             orig: &[0x04], fixed: &[0xff] },
     // ★★(2b-2) 서버 **사전거부 게이트** [game_core] — 0.5.3 일일제한 잔존의 진범(2026-07-30 2차 스윕).
     //   서버 핸들러엔 daily 게이트가 **2개**: ①위 inc_gate(카운터 증가 지점) ②이 pre-gate(수락 판정).
@@ -146,7 +146,7 @@ const PATCHES: &[Patch] = &[
     //   = 유저가 본 "오늘은 더 이상…" 안내문구의 실체. code 1 생산지는 exe 전체 이 2곳뿐(둘 다 daily 직후).
     //   전체 명령 실측: `48 83 b8 d0 01 00 00 04 | 0f 86 05 2d 00 00`(전역 1히트·클론 없음).
     //   imm8 ff(-1, sign-extend) → jbe 항상 taken = 무제한. inc_gate와 같은 라이브 함수 내.
-    Patch { name: "server_pregate", rva: 0x313163a,   // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 구0.5.8=0x1a40804 · `48 83 b8 d0 01 00 00 04 0f 86`+7 //   // ★0.5.5(구0.5.4=0x20e5471) 마스크시그 k=1·orig 04·cont5=0x216e870 // 0.5.4 재핀(구0.5.3=0x17ef5f6) `cmp qword [rax+0x1d0],4`
+    Patch { name: "server_pregate", rva: 0x2b839ac, // ★0.8.1 `cmp qword [rax+0x260],4; jbe` 0x2b839a5 +7   // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 구0.5.8=0x1a40804 · `48 83 b8 d0 01 00 00 04 0f 86`+7 //   // ★0.5.5(구0.5.4=0x20e5471) 마스크시그 k=1·orig 04·cont5=0x216e870 // 0.5.4 재핀(구0.5.3=0x17ef5f6) `cmp qword [rax+0x1d0],4`
             orig: &[0x04], fixed: &[0xff] },
     // (3) 선수 중복 허용 [클라]: setup 게이트 내 athlete_id HashSet dedup(len!=count) →
     //     duplicate_players 거부 jne를 NOP. 서버는 중복 무검증(6차). 이게 되면 로스터"10명 이상"
@@ -170,12 +170,12 @@ const PATCHES: &[Patch] = &[
     //   (`mov [rbp-0x60],r15; cmp qword[rbp+0x50],0; je ...` — 스택슬롯 -0x58→-0x60 프레임 시프트만).
     //   ⇒ 0.5.1에서 인게임 검증(07-20)된 그 게이트가 맞음. fixed(6B nop)는 무변경.
     // 0.5.3(2026-07-30): 컨테이너 0xec71b0→0x1830900, 문맥점수 11/11 만점. ⚠점프 거리 cd→d4 변경.
-    Patch { name: "server_dedup_real", rva: 0x317c675,   // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 구0.5.8=0x1a82773 · SREG 0x2265f40 등록루프 · jne 변위 d3→d8 //   // ★0.5.5(구0.5.4=0x2126f73) 2방법(마스크시그 k=1 + 컨테이너델타 off=0x473)·orig 0f85d3000000 실측 // 0.5.4(구0.5.3=0x1830df0)
+    Patch { name: "server_dedup_real", rva: 0x2bdb6e1, // ★0.8.1   // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 구0.5.8=0x1a82773 · SREG 0x2265f40 등록루프 · jne 변위 d3→d8 //   // ★0.5.5(구0.5.4=0x2126f73) 2방법(마스크시그 k=1 + 컨테이너델타 off=0x473)·orig 0f85d3000000 실측 // 0.5.4(구0.5.3=0x1830df0)
             orig: &[0x0f, 0x85, 0xd4, 0x00, 0x00, 0x00],   // ★0.7.0: jne 변위 d8→d4 (0x28ae945 · `test rsi,rsi; sete cl; or cl,al; jne` 병합 · 6B nop 유지 · RE 2026-10-28_0.7.0-재핀판정) // ★0.6.4: jne 변위 d3→d8 (0x2a16920 · SwissSet insert 0x1a54060 직후 test al,al · RE 2026-10-14_0.6.4-재핀판정) // ★0.6.2: jne 변위 d8→d3 (0x23019d4 → 0x2301aad, sitealign + 문맥 test al,al 직후 확인)
             fixed: &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00] },
     // 0.5.2: ~~0.5.1 0x1615495~~ → 0xd00ee5. 컨테이너 0x1615030→0xd00a80 = **L1-UNIQUE(스켈레톤 바이트동일
     //   ·357→357 instr·align=1.0000)** ⇒ 함수 내부 오프셋 전부 보존, instr#291→#291·orig 75 76 실측 MATCH.
-    Patch { name: "allow_dup_players", rva: 0x23d6651,   // ★0.5.5(구0.5.4=0x2311131) 컨테이너 difflib(cont 0x2310a90→0x1a95570)·orig 7547 실측 // 0.5.4(구0.5.3=0x18e4481)
+    Patch { name: "allow_dup_players", rva: 0x308ab41, // ★0.8.1   // ★0.5.5(구0.5.4=0x2311131) 컨테이너 difflib(cont 0x2310a90→0x1a95570)·orig 7547 실측 // 0.5.4(구0.5.3=0x18e4481)
             orig: &[0x75, 0x47], fixed: &[0x90, 0x90] },
     // (5) ★서버 dedup [game_core] — 선수중복 최종 열쇠: 서버 comp_test 핸들러(0x13d4af0) 로스터
     //     빌드 루프의 참가자 유일-필터. 0x13e376b `HashSet.insert(id)` → 0x13e3773 `jne`(75 10)가
@@ -191,7 +191,7 @@ const PATCHES: &[Patch] = &[
     //   진짜 등록 dedup = 위 server_dedup_real 0xf67b91 (패치 완료·인게임 검증). 이 주소는 기록용으로만 유지.
     // 0.5.2: ~~0.5.1 0xf2bbea~~ → 0xe8b5fa(서버핸들러 컨테이너 정렬 instr#11112→#11112·orig 75 10 MATCH).
     //   ★기록용 no-op(orig==fixed)이라 동작 무관하지만, 주소를 맞춰 둬야 "이 사이트는 여기"라는 기록이 유효.
-    Patch { name: "server_dedup", rva: 0x16b904d,   // ★0.5.5(구0.5.4=0x20e42d1) 컨테이너 difflib·orig 7510 실측·no-op 유지 // 0.5.4(구0.5.3=0x17ee49c)
+    Patch { name: "server_dedup", rva: 0, // ★0.8.1 안 씀(원래도 orig==fixed 기록용)   // ★0.5.5(구0.5.4=0x20e42d1) 컨테이너 difflib·orig 7510 실측·no-op 유지 // 0.5.4(구0.5.3=0x17ee49c)
             orig: &[0x75, 0x10], fixed: &[0x75, 0x10] },
     // ★(10) 훈련탭 "조합 테스트 5v5" 버튼 활성 조건 = 로스터 보유인원 ≥10 → **≥5로 완화** (2026-07-20).
     //   disabled = (로스터수 < 10) OR (일일잔여 == 0). 로스터수 = FUN_1415fc8e0 반환 Vec<u64>.len
@@ -211,16 +211,16 @@ const PATCHES: &[Patch] = &[
     //   warn `cmp rbx,0xa`→`cmp rdi,0xa`. 후속 명령열(mov eax,1 / mov eax,0x38; mov ecx,0x32; cmovb)로
     //   동일 사이트임을 확인(컨테이너 0xd95450→0x19866f0 안에서 유일).
     //   ⛔주의: imm 을 정규화한 자동매칭은 `cmp r12,0x30` 을 오답으로 집었다 — imm 0xa 고정이 필수.
-    Patch { name: "btn5v5_roster_min_a", rva: 0x2520c07,     // ★0.5.5(구0.5.4=0x23ceae4) 마스크시그 k=1·orig 4883fb0a0fb6f9b8·cont5=0x1afcc20 // 0.5.4(구0.5.3=0x1987e64) cmp rbx,0xa → 5
-            orig:  &[0x48, 0x83, 0xfb, 0x0a, 0x0f, 0xb6, 0xf9, 0xb8],
-            fixed: &[0x48, 0x83, 0xfb, 0x05, 0x0f, 0xb6, 0xf9, 0xb8] },
+    Patch { name: "btn5v5_roster_min_a", rva: 0x31fbabf, // ★0.8.1 `cmp rbx,0xa; mov rax,rbx; setb bl`     // ★0.5.5(구0.5.4=0x23ceae4) 마스크시그 k=1·orig 4883fb0a0fb6f9b8·cont5=0x1afcc20 // 0.5.4(구0.5.3=0x1987e64) cmp rbx,0xa → 5
+            orig: &[0x48, 0x83, 0xfb, 0x0a, 0x48, 0x89, 0xd8, 0x0f],
+            fixed: &[0x48, 0x83, 0xfb, 0x05, 0x48, 0x89, 0xd8, 0x0f] },
     // ⛔0.5.3 미해결: `cmp r13,0xa; setb r13b` 사이트가 0.5.3 에 없다(레지스터·형태 모두 변경 추정).
     //   컨테이너(0.5.2 0xcf7970)도 앵커 없음 → 투표 컨테이너 안에서 후보 0건. rva 0 = 스킵.
     //   영향: 빌더B 경로의 버튼 disabled 조건이 10명 유지(빌더A·경고문구는 완화 적용됨).
     Patch { name: "btn5v5_roster_min_b", rva: 0,             // ⬜0.5.3 미해결(구0.5.2=0xcf7b68)
             orig:  &[0x49, 0x83, 0xfd, 0x0a, 0x41, 0x0f, 0x92, 0xc5],
             fixed: &[0x49, 0x83, 0xfd, 0x05, 0x41, 0x0f, 0x92, 0xc5] },
-    Patch { name: "btn5v5_warn_text",    rva: 0x25208f4,     // ★0.5.5(구0.5.4=0x23ce6fc) 마스크시그 k=1·orig 4883ff0ab8380000·cont5=0x1afcc20 // 0.5.4(구0.5.3=0x1987a7d) cmp rdi,0xa → 5
+    Patch { name: "btn5v5_warn_text",    rva: 0x31fb7b5, // ★0.8.1     // ★0.5.5(구0.5.4=0x23ce6fc) 마스크시그 k=1·orig 4883ff0ab8380000·cont5=0x1afcc20 // 0.5.4(구0.5.3=0x1987a7d) cmp rdi,0xa → 5
             orig:  &[0x48, 0x83, 0xff, 0x0a, 0xb8, 0x38, 0x00, 0x00],
             fixed: &[0x48, 0x83, 0xff, 0x05, 0xb8, 0x38, 0x00, 0x00] },
     // ★(11) ★★진짜 벽(2026-07-23 규명) = **서버측 로스터 인원 게이트** [game_core].
@@ -250,12 +250,12 @@ const PATCHES: &[Patch] = &[
     //   레지스터가 r15→rsi, reason 이 dil→bl 로 바뀌었다. 컨테이너 0xec71b0→0x1830900 안에서
     //   `lea r?,[r?+r?]` 직후 `cmp rdx,rax; jb` 인 사이트가 **유일**(0x1830d2e) ⟹ 확정.
     //   패치도 그에 맞춰 재작성: `lea rax,[rsi+rsi]`(4B) → `mov rax,rsi`(3B) + nop.
-    Patch { name: "server_roster_min", rva: 0x317c5d7,  // ★0.5.5(구0.5.4=0x2126ed0) 2방법(마스크시그 k=1 + 컨테이너델타 off=0x3d0)·orig 4801db 실측·필요치 2×N → 1×N // 0.5.4(구0.5.3=0x1830d2e)
+    Patch { name: "server_roster_min", rva: 0x2bdb605, // ★0.8.1 명령 형태가 0.6.2~0.6.3 형으로 돌아옴: `lea rax,[r15+r15]`(필요 인원 2×N) → `mov rax,r15; nop`(1×N)  // ★0.5.5(구0.5.4=0x2126ed0) 2방법(마스크시그 k=1 + 컨테이너델타 off=0x3d0)·orig 4801db 실측·필요치 2×N → 1×N // 0.5.4(구0.5.3=0x1830d2e)
             // ★0.6.4: 명령 형태 다시 0.6.1 형 — `add rbx,rbx; mov rax,rbx; mov bl,2; cmp rdx,rax; jb` (0x2a16881 · 신 exe 에 `lea rax,[r15+r15]` 0건)
             //   ⟹ add 를 nop3 = rax=1×N (이력 커밋 1f045a2 와 같은 바이트) · 루프 출구 je 가 이 주소로 들어오지만 같은 길이 nop 이라 무해
             //   ~~0.6.2~0.6.3: `lea rax,[r15+r15]`(4B) → `mov rax,r15; nop`~~
-            orig:  &[0x48, 0x01, 0xdb],                 // `add rbx,rbx`
-            fixed: &[0x0f, 0x1f, 0x00] },               // nop3
+            orig: &[0x4b, 0x8d, 0x04, 0x3f],                 // ★0.8.1 lea rax,[r15+r15]
+            fixed: &[0x4c, 0x89, 0xf8, 0x90] },               // mov rax,r15; nop
     // (7) ★★진짜 벽 = "5v5 인원부족" 게이트 [클라]: run 핸들러 제출빌드 진입 직전 0x101c33c
     //     `jae 0x14101c48c`(slot_count>=required면 build). slot_count(+0x1bf0 리스트 len)<10이면
     //     fall-through→roster abort(문구는 디스패처훅으로 억제=조용한 실패). 이게 "5v5 하려면 10명"의 실체.
@@ -267,7 +267,7 @@ const PATCHES: &[Patch] = &[
     //   (jae→jmp 변환 rel32 재계산도 불필요: orig 변위가 그대로 0x14a라 fixed `e9 4b 01 00 00 90` 유효.)
     // 0.5.3(2026-07-30): RUN 컨테이너 0xd0a440→0x18f1180. ⚠jae 변위가 0x14a→0x15e 로 바뀌어
     //   fixed 의 jmp rel32 도 재계산했다: 타겟 0x18f160f - 명령끝 0x18f14b0 = 0x15f.
-    Patch { name: "roster_count_gate", rva: 0x23e8729,   // ★0.5.5(구0.5.4=0x231e155) 마스크시그 k=1·cont5=0x1aa2930(=RUN) // 0.5.4(구0.5.3=0x18f14ab)
+    Patch { name: "roster_count_gate", rva: 0x309cb79, // ★0.8.1   // ★0.5.5(구0.5.4=0x231e155) 마스크시그 k=1·cont5=0x1aa2930(=RUN) // 0.5.4(구0.5.3=0x18f14ab)
             // ⚠orig 바뀜: jae 변위 0x14d→0x161(0f8361010000). fixed jmp rel32 = disp+1 = 0x162(e962010000 90)로 재계산(타깃 0x1aa2d8f 동일).
             // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) jae 변위 0x161→0x172(0x1c65260 실측·타깃 0x1c653d8) → fixed jmp disp 0x173.
             // ★0.6.3(2026-10-07) jae 변위 0x172→0x169(0x2437ac9 실측) → fixed jmp disp 0x16a.
@@ -275,19 +275,19 @@ const PATCHES: &[Patch] = &[
             fixed: &[0xe9, 0x6a, 0x01, 0x00, 0x00, 0x90] },
     // (8) collected != required 게이트 [클라]: 0x101c330 `jne →abort`. collect 반환 len != required면 abort.
     //     collect 무-dedup(중복10개 push)이면 ==여야 하나, 실측 막힘 → 이 게이트가 실제 abort일 가능성. NOP.
-    Patch { name: "collected_gate", rva: 0x23e871d,  // ★0.5.5(구0.5.4=0x231e142) 마스크시그 k=1·cont5=0x1aa2930 // 0.5.4(구0.5.3=0x18f149f)
+    Patch { name: "collected_gate", rva: 0x309cb6d, // ★0.8.1  // ★0.5.5(구0.5.4=0x231e142) 마스크시그 k=1·cont5=0x1aa2930 // 0.5.4(구0.5.3=0x18f149f)
             // ⚠orig 바뀜: jne 변위 0x17→0x10(7510).
             orig: &[0x75, 0x10], fixed: &[0x90, 0x90] },
     // (9) ⚠collect==-1 게이트 [클라, 위험]: 0x101c318 `je →abort`. collect가 슬롯서 -1(미선택) 반환시 abort.
     //     NOP=무효슬롯도 진행→garbage build→서버 크래시 위험. 판정용: 크래시=drop커밋 -1 확정(근본).
-    Patch { name: "collect_err_gate", rva: 0x23e86f3,  // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 구0.5.8=0x23a513f · je 변위 52→5f //  // ★0.5.5(구0.5.4=0x231e127) 마스크시그 k=1·cont5=0x1aa2930 // 0.5.4(구0.5.3=0x18f1484)
+    Patch { name: "collect_err_gate", rva: 0x309cb43, // ★0.8.1  // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 구0.5.8=0x23a513f · je 변위 52→5f //  // ★0.5.5(구0.5.4=0x231e127) 마스크시그 k=1·cont5=0x1aa2930 // 0.5.4(구0.5.3=0x18f1484)
             // ⚠orig 바뀜: je 변위 0x57→0x52(7452).
             orig: &[0x74, 0x5f], fixed: &[0x90, 0x90] },
     // (6) run 핸들러 r15 게이트 [클라]: 0x101c9e1 `cmp r15,-1; je 0x14101c453` (r15=빌드산출물).
     //     — r15(빌드산출물 [rbp+0x1a50])==-1이면 메일박스 push 전 조용히 abort(서버 미전송).
     //     je NOP → r15==-1여도 push 강행(서버 전송). ⚠무효 빌드면 서버가 깨진 0x19c0 메시지 받아
     //     크래시 위험(세이브 백업됨). 실험: sim진입=성공 / 크래시=빌드 진짜무효.
-    Patch { name: "run_push_gate", rva: 0x23e8e65,  // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 구0.5.8=0x23a5865 · je 변위 fa05→f9d1 //  // ★0.5.5(구0.5.4=0x231e838) 컨테이너 difflib(cont 0x231de30→0x1aa2930) // 0.5.4(구0.5.3=0x18f1b95)
+    Patch { name: "run_push_gate", rva: 0x309d2b5, // ★0.8.1  // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 구0.5.8=0x23a5865 · je 변위 fa05→f9d1 //  // ★0.5.5(구0.5.4=0x231e838) 컨테이너 difflib(cont 0x231de30→0x1aa2930) // 0.5.4(구0.5.3=0x18f1b95)
             // ⚠orig 바뀜: je 변위 fa12→fa05(0f8405faffff). fixed 6×NOP 불변.
             // ★0.6.3(2026-10-07) je 변위 f9d1→f9c1(0x2438205 실측). fixed 6×NOP 불변.
             orig: &[0x0f, 0x84, 0xc1, 0xf9, 0xff, 0xff],
@@ -299,6 +299,8 @@ const PATCHES: &[Patch] = &[
 type BOOL = i32; type DWORD = u32; type HMODULE = usize;
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> usize;
+    fn GetModuleHandleA(name: *const u8) -> usize;
+    fn GetProcAddress(m: usize, name: *const u8) -> usize;
     fn GetModuleHandleExW(flags: u32, addr: *const u16, h: *mut HMODULE) -> BOOL;
     fn GetModuleFileNameW(h: HMODULE, buf: *mut u16, sz: DWORD) -> DWORD;
     fn VirtualProtect(addr: usize, size: usize, new_protect: u32, old: *mut u32) -> BOOL;
@@ -517,9 +519,9 @@ const INSERT_PROLOGUE: [u8; 14] = [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x4
 //     — 0.5.1 RUN=0x161eab0은 이 범위 **밖**이라 in_client가 상시 false였다)~~ →
 //     0.5.2 **0xcf0000..0xda0000**(RUN 0xd0a440·COLLECT 0xd0bd80·SLOT 0xd1acf0·LOADING 0xd186f0·
 //     btn5v5 빌더 0xcf7970/0xd95450 전부 포함).
-const CT_REGION_LO: usize = 0x311c4d0; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x20d5bf0) 서버핸들러 .pdata 함수 시작(실측)       // 0.5.4(구0.5.3=0x17e0240)
-const CT_REGION_HI: usize = 0x314edd7; // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 서버 comp_test 핸들러 pdata 0x220f040..0x223b9bb 끝 (구0.5.7=0x230bc07) // 0.5.6(구0.5.5=0x219775c, inert·insert_detour 미발화·모노리스 0x2031a00+델타)   // ★0.5.5(구0.5.4=0x20ff156) = .pdata 함수 끝(실측)       // 0.5.4(구0.5.3=0x180920f)
-const CT_CLIENT_LO: usize = 0x30a64f9; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x2300000) 클라 사이트 0x1a8ab76~0x1afe394 포괄(소비처 insert_detour inert)       // 0.5.4(구0.5.3=0x18c0000)
+const CT_REGION_LO: usize = 0x2b6df00; // ★0.8.1 서버 처리 함수 시작(조합테스트 게이트 3곳이 이 안) // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x20d5bf0) 서버핸들러 .pdata 함수 시작(실측)       // 0.5.4(구0.5.3=0x17e0240)
+const CT_REGION_HI: usize = 0x2ba2687; // ★0.8.1 〃 끝 // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 서버 comp_test 핸들러 pdata 0x220f040..0x223b9bb 끝 (구0.5.7=0x230bc07) // 0.5.6(구0.5.5=0x219775c, inert·insert_detour 미발화·모노리스 0x2031a00+델타)   // ★0.5.5(구0.5.4=0x20ff156) = .pdata 함수 끝(실측)       // 0.5.4(구0.5.3=0x180920f)
+const CT_CLIENT_LO: usize = 0x2afe007; // ★0.8.1 쓰는 훅(insert)은 꺼져 있음 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x2300000) 클라 사이트 0x1a8ab76~0x1afe394 포괄(소비처 insert_detour inert)       // 0.5.4(구0.5.3=0x18c0000)
 const CT_CLIENT_HI: usize = 0x21957e0; // 0.5.6(구0.5.5=0x1b00000, inert·신 클라사이트 max 0x1b0b054 커버)   // ★0.5.5(구0.5.4=0x23e0000)       // 0.5.4(구0.5.3=0x19a0000)
 static INSERT_TRAMP: AtomicUsize = AtomicUsize::new(0);
 static INSERT_CALLER: AtomicUsize = AtomicUsize::new(0);   // shim이 [rsp](리턴주소) 저장
@@ -679,7 +681,7 @@ unsafe fn install_enq_hook() -> Result<String, String> {
 // ── (8) [진단] run/서버 핸들러 진입 훅 — 제출이 서버까지 가는지 판정 ────────────────
 // run 핸들러(제출) 0x101c030, 서버 핸들러(comp_test arm) 0x13d4af0. 둘 다 push8개 12B 프롤로그.
 //   START시 서버 핸들러 발화 O = 제출 서버도달(서버 arm abort 범인) / X = 클라 멈춤(클라 게이트 범인).
-const RUN_RVA: usize = 0x23e8420; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x231de30) 3방법(마스크시그 k=8 + 내부 3사이트 cont5 일치 + 콜그래프투표)·HOOK_PROLOGUE12 실측 MATCH // 0.5.4(구0.5.3=0x18f1180)
+const RUN_RVA: usize = 0x309c870; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x231de30) 3방법(마스크시그 k=8 + 내부 3사이트 cont5 일치 + 콜그래프투표)·HOOK_PROLOGUE12 실측 MATCH // 0.5.4(구0.5.3=0x18f1180)
 // ⛔SRV_RVA = **죽은 상수**(0.5.0_3부터 STALE). 어차피 `let _ = (SRV_RVA,...)`로 훅 비활성(크래시 방지).
 //   0.5.1·0.5.2 모두 이 주소는 함수시작 아님 = inert. 참고: 0.5.2 서버핸들러 실주소는 CT_REGION_LO(0xe7ccd0).
 const SRV_RVA: usize = 0x1dba2c5; // ⬜미확정(죽은 상수·훅 비활성·0.5.1값 유지)
@@ -951,10 +953,10 @@ const G_OFF: usize = 0x1b40;  // ★0.7.1 Δ−0x60([팀 상태;2] stride 0x760�
 // ★0.5.5(2026-08-12): provider(=game) 대역 +0x168 균일 시프트(serpen 세션 실측 + ghidra-re 명령확정).
 //   킬증가 @0.5.4 0x140982d↔0.5.5 0x14fe3aa `inc [rdx+0xeca0]/[rdx+0xeca8]` + 동시read @0x14ed5f3 등 5쌍 일관.
 //   game(ctrl+0x1dc0)=serpen provider 동일 구조체. SEED+0x10=팀0·SEED+0x18=팀1 상대배치 유지.
-const G_SCORE0: usize = 0x143f0; // ★0.8.0 World 고대역 +0x18(serpen KILLS·SEED 와 같은 이동) // ★0.8.0b World +0xd0(구0.7.4=0x14308 · 전역 disp 0x14308 21→1 · 0x143d8 2→25) // ★0.7.2 World +0x5670(구0.7.1=0xec98) // ★0.6.3 World −8 // ★0.5.5(구0.5.4=0xeb38) 킬스코어 팀0/blue
-const G_SCORE1: usize = 0x143f8; // ★0.8.0 World +0x18 // ★0.8.0b World +0xd0(구0.7.4=0x14310) // ★0.7.2 World +0x5670(구0.7.1=0xeca0) // ★0.6.3 World −8 // ★0.5.5(구0.5.4=0xeb40) 킬스코어 팀1/red
-const G_TICK: usize = 0x143e8;   // ★0.8.0 World +0x18(MOBATICK `[+0x143e8]` 16=16) // ★0.8.0b World +0xd0(구0.7.4=0x14300 · 전역 disp 89→89) // ★0.7.2 World +0x5670(구0.7.1=0xec90) // ★0.6.3 World −8 // ★0.5.5(구0.5.4=0xeb30) 진행 틱
-const G_SEED: usize = 0x143e0;   // ★0.8.0 World +0x18 // ★0.8.0b World +0xd0(구0.7.4=0x142f8 · serpen SEED_OFF 와 같은 이동) // ★0.7.2 World +0x5670(구0.7.1=0xec88) // ★0.6.3 World −8 // ★0.5.5(구0.5.4=0xeb28) 시드(경기 식별키)
+const G_SCORE0: usize = 0xeea0; // ★0.8.1 World 재배치 // ★0.8.0 World 고대역 +0x18(serpen KILLS·SEED 와 같은 이동) // ★0.8.0b World +0xd0(구0.7.4=0x14308 · 전역 disp 0x14308 21→1 · 0x143d8 2→25) // ★0.7.2 World +0x5670(구0.7.1=0xec98) // ★0.6.3 World −8 // ★0.5.5(구0.5.4=0xeb38) 킬스코어 팀0/blue
+const G_SCORE1: usize = 0xeea8; // ★0.8.1 World 재배치 // ★0.8.0 World +0x18 // ★0.8.0b World +0xd0(구0.7.4=0x14310) // ★0.7.2 World +0x5670(구0.7.1=0xeca0) // ★0.6.3 World −8 // ★0.5.5(구0.5.4=0xeb40) 킬스코어 팀1/red
+const G_TICK: usize = 0xef28; // ★0.8.1 World 재배치   // ★0.8.0 World +0x18(MOBATICK `[+0x143e8]` 16=16) // ★0.8.0b World +0xd0(구0.7.4=0x14300 · 전역 disp 89→89) // ★0.7.2 World +0x5670(구0.7.1=0xec90) // ★0.6.3 World −8 // ★0.5.5(구0.5.4=0xeb30) 진행 틱
+const G_SEED: usize = 0xef20; // ★0.8.1 World 재배치   // ★0.8.0 World +0x18 // ★0.8.0b World +0xd0(구0.7.4=0x142f8 · serpen SEED_OFF 와 같은 이동) // ★0.7.2 World +0x5670(구0.7.1=0xec88) // ★0.6.3 World −8 // ★0.5.5(구0.5.4=0xeb28) 시드(경기 식별키)
 // ★v14 정정 — **"RUN 직후 처음 도는 sim = 내 경기"는 틀렸다.** 실측(2026-08-08): 게임은 배경에서
 //   리그 경기 등 **다른 sim을 상시 돌린다**(한 번의 조합테스트 실행에 경기 종료 로그가 수십 건).
 //   게다가 경기가 끝난 game을 계속 읽어 `최종 3 : 1871880210880 · 1875663913472틱` 같은
@@ -1243,8 +1245,8 @@ unsafe fn conc_next_shot(node: usize, cmdvec: usize) {
 //   반환 AL 0xff=성공 / 4=챔피언 / 3=요청 내 중복 / 2=로스터부족 / 0=조회실패.
 //   ⚠서버 스레드에서 호출 = 멀티스레드 — 로그는 앞 32회만, 본문은 catch_unwind.
 //   **호출 횟수 = 서버 도달 건수** ⟹ 제출 5건 중 몇 건이 서버에 닿았는지 직접 카운트.
-const CGATE_RVA: usize = 0x23d5fb0; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x2310a90) 마스크시그 k=12 + dr_inline_b/allow_dup 컨테이너·push8 확인
-const SREG_RVA: usize = 0x317c210; // 0.5.6 재핀    // ★0.5.5(구0.5.4=0x2126b00) skeleton UNIQUE size1400(§7.5 일치)
+const CGATE_RVA: usize = 0x308a4a0; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x2310a90) 마스크시그 k=12 + dr_inline_b/allow_dup 컨테이너·push8 확인
+const SREG_RVA: usize = 0x2bdb1d0; // ★0.8.1 부르는 곳 = 서버 처리 함수 하나 // 0.5.6 재핀    // ★0.5.5(구0.5.4=0x2126b00) skeleton UNIQUE size1400(§7.5 일치)
 static CGATE_TRAMP: AtomicUsize = AtomicUsize::new(0);
 static SREG_TRAMP: AtomicUsize = AtomicUsize::new(0);
 static CGATE_HITS: AtomicU64 = AtomicU64::new(0);
@@ -1320,7 +1322,7 @@ extern "win64" fn mforge_detour(rcx: usize, rdx: usize, r8: usize, r9: usize) ->
 // ★v7 폴링의 "도착 1회"는 **착시일 수 있다**: 클라 드레인 루프가 한 프레임에 응답을 전부 소비하면
 //   결과 생성이 한 프레임에 N회 일어나는데, 프레임당 1회 폴링은 그것을 전이 1회로 접어버린다.
 //   이 카운터가 그 모호함을 없앤다. 프롤로그 12B push8 + 프레임 0xb8(**__chkstk 없음**) = 훅 안전.
-const RESULT_RVA: usize = 0x36a77f0; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x235b270) skeleton UNIQUE size540 (CONC_PROBE inert)
+const RESULT_RVA: usize = 0x26ed8a0; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x235b270) skeleton UNIQUE size540 (CONC_PROBE inert)
 static RESULT_TRAMP: AtomicUsize = AtomicUsize::new(0);
 static RESULT_HITS: AtomicU64 = AtomicU64::new(0);
 
@@ -1344,8 +1346,8 @@ extern "win64" fn result_detour(rcx: usize, rdx: usize, r8: usize, r9: usize) ->
 //   ①CSEND `0x230c910` = 클라 record&send 진입(state 4→5, 1건 = 기록패킷 1발) → **클라가 보낸 건수**
 //   ②HPUSH `0x13006b0` = `Vec<CompTestHistoryEntry>::push`(유일 쓰기 사이트) → **실제 저장된 건수**
 // forge(경기 형성) 카운터와 합치면: forge N / CSEND M / HPUSH K 로 계층별 손실이 한 판에 드러난다.
-const CSEND_RVA: usize = 0x23d20d0; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x230c910) PAGE_IMM owner·push8 12B 실측 MATCH
-const HPUSH_RVA: usize = 0x1b2f3e0; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x13006b0) skeleton UNIQUE size153·HPUSH_PROLOGUE 실측 MATCH // 커스텀 프롤로그(push rbp,rsi,rdi; sub rsp,0x60; lea rbp,[rsp+0x60])
+const CSEND_RVA: usize = 0x3088c90; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x230c910) PAGE_IMM owner·push8 12B 실측 MATCH
+const HPUSH_RVA: usize = 0x20edab0; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x13006b0) skeleton UNIQUE size153·HPUSH_PROLOGUE 실측 MATCH // 커스텀 프롤로그(push rbp,rsi,rdi; sub rsp,0x60; lea rbp,[rsp+0x60])
 // ★0.7.3 진입부 0.7.1 형으로 복귀: push rbp,rsi,rdi; sub rsp,0x60; lea rbp,[rsp+0x60] — 12B 가 명령 경계(전부 위치독립 · RE 2026-11-18_0.7.3-재핀판정)
 // ~~★0.7.2 진입부 변경: push rbp,rsi,rdi,rbx; sub rsp,0x48; lea rbp,[rsp+0x40] — 13B~~
 const HPUSH_PROLOGUE: [u8; 12] = [0x55, 0x56, 0x57, 0x48, 0x83, 0xec, 0x60, 0x48, 0x8d, 0x6c, 0x24, 0x60];
@@ -1570,7 +1572,7 @@ const RPLY_ORIG: [u8; 18] = [0x49,0x8d,0x90,0x80,0x19,0x00,0x00,   // lea rdx,[r
                              0x48,0x8d,0x4d,0xe0,                   // lea rcx,[rbp-0x20]
                              0x4c,0x89,0x85,0xe0,0x90,0x01,0x00];   // mov [rbp+0x190e0],r8
 const RPLY_RESUME_RVA: usize = 0xe7334;   // ★0.5.5(구0.5.4=0x2323bc4) (RPLY_ON=false inert)
-const CLONE_CHAMP_RVA: usize = 0x256ba50; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x193d560) RPLY_RESUME 사이트의 call 타깃으로 확정 // ChampionInfoSheet::clone(rcx=dst 0x7A90, rdx=&src)
+const CLONE_CHAMP_RVA: usize = 0x2781ac0; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x193d560) RPLY_RESUME 사이트의 call 타깃으로 확정 // ChampionInfoSheet::clone(rcx=dst 0x7A90, rdx=&src)
 const DROP_CHAMP_RVA: usize = 0x1d3b190; // 0.5.6 재핀    // ⬜0.5.5 미확정(5후보 byte동일 monomorphized drop, RPLY_ON=false로 inert·0.5.4값 유지) // ChampionInfoSheet::drop_in_place(rcx=&val)
 const CHAMP_OFF: usize = 0x1980;
 const CHAMP_SZ: usize = 0x7a90;
@@ -1741,7 +1743,7 @@ unsafe extern "win64" fn rply_shim() {
 // ⛔v80에서 OFF — 챔피언 데이터·선수 배열 교체는 **원인이 아니었다**(둘 다 실행됐으나 결과 불일치).
 //   기록 자체가 sim 입력이 아니므로 기록을 손보는 방식은 전부 무효. (35) 컨텍스트 스냅샷으로 대체.
 const RPLY2_ON: bool = false;
-const RPLY2_RVA: usize = 0x23ff380; // 0.5.6 재핀         // ★0.5.5(구0.5.4=0x2326820) skeleton UNIQUE size1344 (RPLY2_ON=false inert) // 상세(.detail) 버튼 경로 — 대조군으로만 유지
+const RPLY2_RVA: usize = 0x30b3eb0; // ★0.8.1 // 0.5.6 재핀         // ★0.5.5(구0.5.4=0x2326820) skeleton UNIQUE size1344 (RPLY2_ON=false inert) // 상세(.detail) 버튼 경로 — 대조군으로만 유지
 static RPLY2_TRAMP: AtomicUsize = AtomicUsize::new(0);
 static RPLY2_HITS: AtomicU64 = AtomicU64::new(0);
 
@@ -1807,8 +1809,8 @@ extern "win64" fn rply2_detour(rcx: usize, rdx: usize, r8: usize, r9: usize) -> 
 //   설치 로직은 그대로 쓰고 RVA만 바꾸면 된다. 참조 전수 스캔(직접호출 2건 / 절대QWORD 0 / rip-rel 0)으로
 //   **간접 호출이 없음**도 확인됐다.
 // ★자체 증명: 복귀주소가 `0x1ccb596`이면 다시보기, `0x2326891`이면 상세. 그 외 값은 존재할 수 없다.
-const RPLY3_RVA: usize = 0x23ee550; // 0.5.6 재핀         // ★0.5.5(구0.5.4=0x2323aa0) 마스크시그 k=8·push8 확인 // 재시뮬 진입점(= 다시보기·상세 공통)
-const LIVEB_RVA: usize = 0x36a9260; // 0.5.6 재핀         // ★0.5.5(구0.5.4=0x235bf20) skeleton UNIQUE size3930·push8 확인 // 원본 경기 빌더(대조군, 읽기 전용)
+const RPLY3_RVA: usize = 0x30a29a0; // ★0.8.1 // 0.5.6 재핀         // ★0.5.5(구0.5.4=0x2323aa0) 마스크시그 k=8·push8 확인 // 재시뮬 진입점(= 다시보기·상세 공통)
+const LIVEB_RVA: usize = 0x26ef310; // ★0.8.1 시드 [r8+0x2e8] 그대로 // 0.5.6 재핀         // ★0.5.5(구0.5.4=0x235bf20) skeleton UNIQUE size3930·push8 확인 // 원본 경기 빌더(대조군, 읽기 전용)
 static RPLY3_TRAMP: AtomicUsize = AtomicUsize::new(0);
 static LIVEB_TRAMP: AtomicUsize = AtomicUsize::new(0);
 static RPLY3_HITS: AtomicU64 = AtomicU64::new(0);
@@ -1829,8 +1831,8 @@ static LIVEB_HITS: AtomicU64 = AtomicU64::new(0);
 //   보관본은 오직 우리만 게임 drop 함수로 해제한다.
 const CTXSNAP_ON: bool = true;
 const CTX_SZ: usize = 0x1e10;  // ★0.7.1 ARRIVE memcpy 0x1e10 // ★0.6.3 ARRIVE memcpy 0x1e70 
-const CTX_CLONE_RVA: usize = 0x3603220; // 0.5.6 재핀     // ★0.5.5(구0.5.4=0x23e11e0) skeleton UNIQUE size5570·push8 확인 // (rcx=dst 0x20A0, rdx=src) -> rax=dst, 논리적 딥클론
-const CTX_DROP_RVA: usize = 0x23760c0;      // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) ARRIVE 2회 호출·size 0x376·maxoff 0x2080·헤드 [rcx+0x1dc0]/[+0x1dc8] = 0.5.8 0x1bc2e10 바이트동일 (자동값 0x1d07790 = CLONE_CHAMP 중간 → 크래시)      // ★0.5.5(구0.5.4=0x22df620) ghidra-re 2방법: ARRIVE(0x1aab950) 실호출 대상 + 러너 vtable drop 타입짝(원소drop FUN_141851730 공유)·최고접근오프셋 0x2080<0x20A0 // (rcx=&ctx) 정식 drop
+const CTX_CLONE_RVA: usize = 0x365afc0; // ★0.8.1 // 0.5.6 재핀     // ★0.5.5(구0.5.4=0x23e11e0) skeleton UNIQUE size5570·push8 확인 // (rcx=dst 0x20A0, rdx=src) -> rax=dst, 논리적 딥클론
+const CTX_DROP_RVA: usize = 0x3033da0; // ★0.8.1      // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) ARRIVE 2회 호출·size 0x376·maxoff 0x2080·헤드 [rcx+0x1dc0]/[+0x1dc8] = 0.5.8 0x1bc2e10 바이트동일 (자동값 0x1d07790 = CLONE_CHAMP 중간 → 크래시)      // ★0.5.5(구0.5.4=0x22df620) ghidra-re 2방법: ARRIVE(0x1aab950) 실호출 대상 + 러너 vtable drop 타입짝(원소drop FUN_141851730 공유)·최고접근오프셋 0x2080<0x20A0 // (rcx=&ctx) 정식 drop
 const LIVE_SEED_OFF: usize = 0x2e8;         // ★0.8.0b request+0x2e8 = 시드(LIVEB 0x307bd20 +0xc0 `mov r14,[rdi+0x2e8]`(rdi=r8) ↔ 구 0x2287ae0 +0xbf `mov r14,[r12+0x258]` · RESULT 0x228~0x264→+0x90) // ~~0.7.4=0x258~~
 // ★v81 — 상한 12 → **40**. 유저 실측: 1경기씩은 일치하는데 **병렬 10경기는 전부 불일치**였다.
 //   12칸이면 10경기 한 번에 거의 가득 차고, 두 번째 회차에 앞엣것이 밀려난다. 보관본이 없으면
@@ -1898,6 +1900,19 @@ unsafe fn ctx_give(seed: u64, dst: usize) -> bool {
     true
 }
 
+/// ★v0.6.3(2026-12-30): 보관본을 넣으면 게임의 다시보기 만들기 함수를 건너뛰므로, 그 안의 경기 시작 함수(런처)를
+///   엿보아 「화면에 나올 경기」를 알아내는 세르펜 모드가 이 경기를 못 본다(색·툴팁이 안 나옴). 그래서 직접 알려 준다.
+///   세르펜 모드가 없거나(꺼짐) 옛 판이면 함수를 못 찾아 아무 일도 안 한다. game = 방금 채운 출력 버퍼(읽기만 함).
+///   매번 다시 찾는다 — 사람이 다시보기를 누를 때 한 번이라 싸고, 모드가 올라오는 순서와 무관하다.
+unsafe fn notify_serpen(seed: u64, game: usize) {
+    let m = GetModuleHandleA(b"tfm2_elemental_serpen.dll\0".as_ptr());
+    let f = if m == 0 { 0 } else { GetProcAddress(m, b"tfm2_serpen_screen_match_v1\0".as_ptr()) };
+    if f == 0 { log(&format!("[ctx] 세르펜 알림 없음(모드 {})\n", if m == 0 { "없음" } else { "옛 판" })); return; }
+    let f: unsafe extern "C" fn(u64, usize) -> i32 = core::mem::transmute(f);
+    let r = f(seed, game);
+    log(&format!("[ctx] 세르펜에 화면 경기 알림 seed=0x{:x} → {}\n", seed, r));
+}
+
 /// 재시뮬이 읽는 6덩어리의 지문(inline). 두 db가 **같은 객체인지**를 가르는 게 1차 목적이라
 /// 포인터가 섞인 inline 해시로 충분하다(같은 객체면 전부 일치).
 // ★v76 — 기록 엔트리 지문. 다시보기는 엔트리의 **선수 배열**(ptr `+0x38` / len `+0x40`, stride 0x1A8)에서
@@ -1926,7 +1941,10 @@ extern "win64" fn rply3_detour(rcx: usize, rdx: usize, r8: usize, r9: usize) -> 
     let hit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         if !CTXSNAP_ON || !readable(r8 + E_SEED_OFF, 8) { return false; }
         let seed = core::ptr::read_unaligned((r8 + E_SEED_OFF) as *const u64);
-        ctx_give(seed, rcx)
+        if !ctx_give(seed, rcx) { return false; }
+        // 알림이 실패해도 이미 넣은 경기는 그대로 쓴다(패닉을 여기서 막아 hit 이 뒤집히지 않게 — 뒤집히면 원본이 덮어써 샌다).
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| notify_serpen(seed, rcx)));
+        true
     })).unwrap_or(false);
     if hit { return rcx; }              // 반환 규약: rax = out 버퍼
     let target = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
@@ -2227,10 +2245,10 @@ extern "win64" fn hpush_detour(rcx: usize, rdx: usize, r8: usize, r9: usize) -> 
 //   바꿔 __chkstk 프로브를 먼저 태우거나, 훅 지점을 **호출자 쪽(0xa15e20)**으로 옮기는 대안 검토.
 //   상세 = 03_시행착오.md 2026-08-08 "결과 큐잉 v6 크래시".
 const QUEUE_ON: bool = false;
-const ARRIVE_RVA: usize = 0x23ffbf0; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x2327080) 다중앵커 투표 37/37·ARRIVE_PROLOGUE 15B 실측 MATCH (QUEUE_ON=false inert)
+const ARRIVE_RVA: usize = 0x30b4720; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x2327080) 다중앵커 투표 37/37·ARRIVE_PROLOGUE 15B 실측 MATCH (QUEUE_ON=false inert)
 const ARRIVE_PROLOGUE: [u8; 15] = [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53,
                                    0xb8, 0x40, 0x3d, 0x00, 0x00];  // ★0.7.1 mov eax,0x3d40 // ★0.6.3 mov eax,0x3e40 
-const RUNNER_VT_RVA: usize = 0x4a5ccb8; // 0.5.7 재핀(ctor lea 참조 유일 0x22c3072→0x257a392 + vtable 슬롯지문 0/4 match_fn 일치) // 0.5.6=0x34afda8(구0.5.5=0x348db28, slot4 매핑 일치·ctor lea 참조 1곳@0x22c3072)   // ★0.5.5(구0.5.4=0x33b91f8) ghidra-re 2방법: vtable 구조지문(size 0x2410·중복슬롯) .rdata 전수유일 + ctor lea rdx 참조 1곳(@0x21121e5)·R_STATE +0x240c 유지 // node+0x238 == base+이 값 이어야 comp_test 러너
+const RUNNER_VT_RVA: usize = 0x4ca8b90; // ★0.8.1 러너 생성 0x34d8db0 이 `lea rdx,[..]` 로 돌려주는 표(크기 0x23b0·정렬 16) // 0.5.7 재핀(ctor lea 참조 유일 0x22c3072→0x257a392 + vtable 슬롯지문 0/4 match_fn 일치) // 0.5.6=0x34afda8(구0.5.5=0x348db28, slot4 매핑 일치·ctor lea 참조 1곳@0x22c3072)   // ★0.5.5(구0.5.4=0x33b91f8) ghidra-re 2방법: vtable 구조지문(size 0x2410·중복슬롯) .rdata 전수유일 + ctor lea rdx 참조 1곳(@0x21121e5)·R_STATE +0x240c 유지 // node+0x238 == base+이 값 이어야 comp_test 러너
 const NODE_RUNNER_OFF: usize = 0x230;     // runner = *(node + 0x230)
 const R_ENTRY: usize = 0x1f10;  // ★0.7.1 러너 엔트리 슬롯 −0x60(ARRIVE·CSEND [r14+0x1f10] · 구 리터럴 0x1f70 19곳을 상수로)
 const R_STATE: usize = 0x23a8;  // ★0.8.0b 러너 꼬리 이동(ARRIVE·CSEND·RPLY2 `mov byte [r14+0x217f],4`→`[r14+0x23a8]` · 러너 크기 0x2180→0x23b0 · RUNNER_VT [1]) // ★0.7.1 러너 0x21e0→0x2180(−0x60 · CSEND [r14+0x217f] · 러너 마지막 바이트) // ★0.7.0 러너 꼬리 재배치(0x21dc→0x21df · 신 0x21dc=word 필드 · RE 2026-10-28_0.7.0-재핀판정) // ★0.6.3 러너 −0x230(0x240c→0x21dc) // 0 idle/1 setup/2 tactics/3 running/4 도착/5 기록완료
@@ -2400,7 +2418,7 @@ fn watch_tick() {
 //   0x32=no_attempts / 0x3d=not_enough_lane_roster / 0x38=champion_required 또는 duplicate_players
 //   (0x38 두 종은 ptr로 구분: champion=0x33ddf8a, duplicate=0x33ddfc2)
 // 프롤로그 13B(`push rbp,r14,rsi,rdi,rbx` + `sub rsp,0xb0`) — `__chkstk` 없음 = 훅 안전.
-const WARN_RVA: usize = 0x23bb990; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x22f6d00) skeleton UNIQUE size458·WARN_PROLOGUE 13B 실측 MATCH (CONC_PROBE inert)
+const WARN_RVA: usize = 0x3072680; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x22f6d00) skeleton UNIQUE size458·WARN_PROLOGUE 13B 실측 MATCH (CONC_PROBE inert)
 const WARN_PROLOGUE: [u8; 13] = [0x55, 0x41, 0x56, 0x56, 0x57, 0x53,
                                  0x48, 0x81, 0xec, 0xb0, 0x00, 0x00, 0x00];
 static WARN_TRAMP: AtomicUsize = AtomicUsize::new(0);
@@ -2442,9 +2460,9 @@ extern "win64" fn warn_detour(rcx: usize, rdx: usize, r8: usize, r9: usize) -> u
 // ⚠`runner+0x240c` = **UI 페이지**(0 setup/1 history/2 champion/3 tactics/4·5 summary).
 //   기존 코드 주석의 "상태머신 0 idle/1 setup/…"은 오독 — 동작에는 영향 없었으나 의미가 다르다.
 const RESULTVIEW_ON: bool = true;
-const TAKE_RVA: usize = 0x23d82e3; // 0.5.7 재핀(match_mid UNIQUE, mov dword[rbp+0x278],0x14 주변16B 동일) // 0.5.6=0x1aafa9a      // ★0.5.5(구0.5.4=0x2311d43) 마스크시그 k=1·imm32 14000000 실측·cont5=0x1a96710 // imm32 = 기록탭 목록 take 한도(기본 0x14)
+const TAKE_RVA: usize = 0x308c7d3; // ★0.8.1 `mov qword [rbp+0x288],0x14` 0x308c7cc +7 // 0.5.7 재핀(match_mid UNIQUE, mov dword[rbp+0x278],0x14 주변16B 동일) // 0.5.6=0x1aafa9a      // ★0.5.5(구0.5.4=0x2311d43) 마스크시그 k=1·imm32 14000000 실측·cont5=0x1a96710 // imm32 = 기록탭 목록 take 한도(기본 0x14)
 const TAKE_DEFAULT: u32 = 0x14;
-const PAGE_IMM_RVA: usize = 0x23d28fc; // 0.5.7 재핀(패턴 41c6860c24000005 전역유일 0x1ac36a5+7) // 0.5.6=0x1aaae2c  // ★0.5.5(구0.5.4=0x230d0ec) 고정패턴 41c6860c24000005 전역유일·imm off+7 // imm8 = 기록 완료 후 이동할 페이지(기본 5=summary)
+const PAGE_IMM_RVA: usize = 0x30894bc; // ★0.8.1 `mov byte [r14+0x23a8],5` 0x30894b5 +7 // 0.5.7 재핀(패턴 41c6860c24000005 전역유일 0x1ac36a5+7) // 0.5.6=0x1aaae2c  // ★0.5.5(구0.5.4=0x230d0ec) 고정패턴 41c6860c24000005 전역유일·imm off+7 // imm8 = 기록 완료 후 이동할 페이지(기본 5=summary)
 const PAGE_SUMMARY: u8 = 5;
 const PAGE_HISTORY: u8 = 1;
 static RV_ACTIVE: AtomicBool = AtomicBool::new(false);   // 배치 결과화면 모드 진행 중
@@ -2457,7 +2475,7 @@ static RV_SETUP_FRAMES: AtomicU64 = AtomicU64::new(0);   // 준비화면 연속 
 // ★★poke 사이트 시그 검증 — poke_u32/u8은 원본 검증 없는 blind write라
 //   마이그 누락 시 엉뚟한 명령을 훼손한다. (0.5.7 실사고: TAKE/PAGE_IMM가 0.5.6 RVA로 남아
 //   결과목록 화면이 빈 채 남았다.) ⇒ 쓰기 전 명령 오프코드를 대조하고 틀리면 포기한다.
-const TAKE_SIG: [u8; 6] = [0xc7, 0x85, 0x78, 0x02, 0x00, 0x00];        // mov dword[rbp+0x278], imm32
+const TAKE_SIG: [u8; 6] = [0xc7, 0x85, 0x88, 0x02, 0x00, 0x00]; // ★0.8.1 [rbp+0x288]        // mov dword[rbp+0x278], imm32
 const PAGE_SIG: [u8; 7] = [0x41, 0xc6, 0x86, 0xa8, 0x23, 0x00, 0x00];  // ★0.8.0b R_STATE 0x23a8(신 0x27f82f5 실측) // ★0.7.1 R_STATE 0x217f // ★0.7.0 R_STATE 0x21df // ★0.6.3 R_STATE 0x21dc // mov byte[r14+0x240c], imm8
 static POKE_NG_LOGGED: AtomicU64 = AtomicU64::new(0);
 unsafe fn poke_site_ok(rva: usize, sig: &[u8], tag: &str) -> bool {
@@ -2537,7 +2555,7 @@ unsafe fn resultview_arm_if_last(k: u64) -> bool {
 // 방법(RE\2026-08-08 토글조사): 팝업 refresh `0x2306000(rcx=assets, rdx=node)`를 직접 호출.
 //   assets = 게임 에셋 매니저(모드 `Assets`가 아님) → 로더 체인 훅에서 캐시한 값 사용.
 //   ⚠shadow-call이므로 catch_unwind + 3중 가드(assets/node/page 검증), UI 스레드에서만.
-const REFRESH_RVA: usize = 0x23cb400; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x2306000) dr_inline_a 컨테이너·push8 확인(직접 CALL)
+const REFRESH_RVA: usize = 0x3081fb0; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x2306000) dr_inline_a 컨테이너·push8 확인(직접 CALL)
 static REFRESH_REQ: AtomicU64 = AtomicU64::new(0);   // >0 = N프레임 뒤 refresh
 static REFRESH_DONE: AtomicU64 = AtomicU64::new(0);
 
@@ -2951,19 +2969,19 @@ const PAR_OBSERVE_ONLY: bool = false;
 //       `lea rsp,[rbp+0x4240]` → pop×7 → ret)로 점프. 훅 지점이 **모든 소유권 등록 이전**이라
 //       이 경로는 detail/entry를 drop하지 않는다 = 우리가 소유권을 가져간다.
 //   ⚠호출자가 detail/entry를 **자기 스택 버퍼**에 담아 넘기므로 리턴 즉시 사라진다 ⟹ 반드시 복사.
-const DELAY_RVA: usize = 0x23ffc04; // 0.5.7 재핀(ARRIVE+0x14, ORIG 15B MATCH) // 0.5.6=0x1ac4bc4   // ★0.5.5(구0.5.4=0x2327094) 컨테이너 difflib(cont 0x2327080→0x1aab950)·DELAY_ORIG 15B 실측 MATCH
+const DELAY_RVA: usize = 0x30b4734; // ★0.8.1 ARRIVE+0x14 // 0.5.7 재핀(ARRIVE+0x14, ORIG 15B MATCH) // 0.5.6=0x1ac4bc4   // ★0.5.5(구0.5.4=0x2327094) 컨테이너 difflib(cont 0x2327080→0x1aab950)·DELAY_ORIG 15B 실측 MATCH
 const DELAY_ORIG: [u8; 15] = [0x48,0x29,0xc4, 0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,
                               0x48,0x83,0xe4,0x80];
-const DELAY_RESUME_RVA: usize = 0x23ffc13; // 0.5.7 재핀(mov rbx,rsp 확인) // 0.5.6=0x1ac4bd3   // ★0.5.5(구0.5.4=0x23270a3) 컨테이너 difflib(mov rbx,rsp)
-const EPILOG_RVA: usize = 0x2400468; // 0.5.7 재핀(xor eax,eax + lea rsp,[rbp+0x4240] 확인) // 0.5.6=0x1ac5409     // ★0.5.5(구0.5.4=0x232790a) 컨테이너 difflib(xor eax,eax) // → lea rsp,[rbp+..] → pop×7 → ret
-const ARRIVE_FN_RVA: usize = 0x23ffbf0; // 0.5.6 재핀  // ★0.5.5(구0.5.4=0x2327080) 투표 37/37 // 재주입 시 직접 호출할 결과 도착 함수
+const DELAY_RESUME_RVA: usize = 0x30b4743; // ★0.8.1 ARRIVE+0x23 // 0.5.7 재핀(mov rbx,rsp 확인) // 0.5.6=0x1ac4bd3   // ★0.5.5(구0.5.4=0x23270a3) 컨테이너 difflib(mov rbx,rsp)
+const EPILOG_RVA: usize = 0x30b4f88; // ★0.8.1 ARRIVE+0x868 `xor eax,eax; lea rsp,[rbp+0x3cc0]` // 0.5.7 재핀(xor eax,eax + lea rsp,[rbp+0x4240] 확인) // 0.5.6=0x1ac5409     // ★0.5.5(구0.5.4=0x232790a) 컨테이너 difflib(xor eax,eax) // → lea rsp,[rbp+..] → pop×7 → ret
+const ARRIVE_FN_RVA: usize = 0x30b4720; // ★0.8.1 // 0.5.6 재핀  // ★0.5.5(구0.5.4=0x2327080) 투표 37/37 // 재주입 시 직접 호출할 결과 도착 함수
 const DETAIL_SZ2: usize = 0x1e10;  // ★0.7.1 // ★0.6.3 0x20a0→0x1e70 
 const ENTRY_SZ2: usize = 0xe0;
-const DRIVE_RVA: usize = 0xc2a08a; // 0.5.7 재핀(owner 0x888cc0->0xb62c80 HEAD_UNIQUE, off=0x60) // 0.5.6=0x888d20   // ★0.5.5(구0.5.4=0xa289c0) 컨테이너델타 UNIQUE(off=0x60)·DRIVE_ORIG 22B 실측 MATCH
+const DRIVE_RVA: usize = 0xce56f5; // ★0.8.1 함수 0xce5680 // 0.5.7 재핀(owner 0x888cc0->0xb62c80 HEAD_UNIQUE, off=0x60) // 0.5.6=0x888d20   // ★0.5.5(구0.5.4=0xa289c0) 컨테이너델타 UNIQUE(off=0x60)·DRIVE_ORIG 22B 실측 MATCH
 // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) 0.6.0 진입부 19B: mov [rbp+0x16e90],-1 (11B) + mov [rbp+0x18],-1 (8B; 구 [rbp+0x2070] 11B 가 8B 인코딩으로)
-const DRIVE_ORIG: [u8; 19] = [0x48,0xc7,0x85,0x10,0x6e,0x01,0x00,0xff,0xff,0xff,0xff,  // ★0.8.0: 프레임 0x181d8→0x18298 ⟹ [rbp+0x16e10] + [rbp+0x20](신 0xc2a08a 19B 실측) // ★0.8.0b: 프레임 0x17ff8→0x181d8 ⟹ [rbp+0x16dc8] + [rbp+0x18](신 0xeab7ea 19B 실측) // ★0.7.4: 프레임 0x18008→0x17ff8(−0x10) ⟹ [rbp+0x16c50] (RE 2026-11-25_0.7.4-재핀판정) // ★0.7.3: 프레임 0x17fd8→0x18008(+0x30) ⟹ [rbp+0x16c60] (RE 2026-11-18_0.7.3-재핀판정) // ★0.7.1: 프레임 0x18028→0x17fd8(−0x50) ⟹ [rbp+0x16c50] (신 0xaecd3a 실측) // ★0.7.0: 프레임 0x18048→0x18028(−0x20) ⟹ [rbp+0x16cb0] (신 0xc1e037 실측) // ★0.6.4: 프레임 0x180d8→0x18058(−0x80) ⟹ [rbp+0x16ca0] + [rbp+0x10] (신 0x85943a 실측) // ★0.6.3: 프레임 0x18308→0x180d8 ⟹ [rbp+0x16cb8] // ★0.6.2: 프레임 0x18248→0x18308(+0xc0) ⟹ [rbp+0x16e80]→[rbp+0x16ee8] (2026-09-30 실측 +0x6a) // ~~★0.6.1: 프레임 0x18258→0x18248(−0x10) ⟹ [rbp+0x16e90]→[rbp+0x16e80] (2026-09-22 실측 +0x6a)
-                              0x48,0xc7,0x45,0x20,0xff,0xff,0xff,0xff];   // ★0.8.0 [rbp+0x20] // ★0.8.0b [rbp+0x18] // ★0.6.4 [rbp+0x10] (0.6.0~0.6.3 [rbp+0x18])
-const DRIVE_RESUME_RVA: usize = 0xc2a09d; // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) = DRIVE+0x13 (구 +0x16 규칙 폐기; 구0.5.8=0x8e6a96) // 0.5.7 재핀(DRIVE+0x16) // 0.5.6=0x888d36   // ★0.5.5(구0.5.4=0xa289d6) 컨테이너델타(off=0x76)
+const DRIVE_ORIG: [u8; 22] = [0x48,0xc7,0x83,0xe0,0x03,0x00,0x00,0xff,0xff,0xff,0xff,   // ★0.8.1 mov qword [rbx+0x3e0],-1
+                              0x48,0xc7,0x83,0x48,0x81,0x01,0x00,0xff,0xff,0xff,0xff];  // mov qword [rbx+0x18148],-1 (함수가 rsp 를 64 로 맞추고 rbx 를 지역 칸 기준으로 쓴다)
+const DRIVE_RESUME_RVA: usize = 0xce570b; // ★0.8.1 DRIVE+0x16(훔치는 바이트 19→22) // ★0.6.0(ghidra-re 2026-09-17, RE6-09-17_0.6.0-잔여재핀) = DRIVE+0x13 (구 +0x16 규칙 폐기; 구0.5.8=0x8e6a96) // 0.5.7 재핀(DRIVE+0x16) // 0.5.6=0x888d36   // ★0.5.5(구0.5.4=0xa289d6) 컨테이너델타(off=0x76)
 const A15E20_RVA: usize = 0x854cc0;   // ★0.5.5(구0.5.4=0xa15e20) 다중앵커 투표 50/50 size974→988
 const PAYLOAD_SZ: usize = 0x268;
 const OUT_SZ: usize = 0x748;   // ★0.8.0b 패킷 0x740→0x748(RUN·CSEND mov r8d,0x748) · 할당만(사용처 없음)
@@ -3217,14 +3235,14 @@ unsafe extern "win64" fn par_drive_shim() {
         //   ⟹ `sub 0x20`(shadow space만, %16=0)이 정답. 지연 shim은 push 4 + sub 0x30으로 이미 맞았고,
         //   그래서 v19(지연만)는 멀쩡했는데 v20(드라이버 켬)만 죽었다.
         "push rcx", "push rdx", "push r8", "push r9", "push r10", "push r11",
-        "mov r8, [rbp+0x18290]",  // ★0.8.0 frame 0x18298 → p4 [rbp+0x18290](frame−8 · 구 [rbp+0x181d0] 은 신에서 movaps xmm7 저장칸) // ★0.8.0b frame 0x181d8 → p4 [rbp+0x181d0](frame−8 슬롯 사용 10=10) // ★0.7.4 frame 0x17ff8(−0x10) → p4 [rbp+0x17ff0] (인자 슬롯 사용 10=10) // ★0.7.3 frame 0x18008(+0x30) → p4 [rbp+0x18000] (인자 슬롯 사용 10=10 · RE 2026-11-18_0.7.3-재핀판정) // ★0.7.1 frame 0x17fd8(−0x50) → p4 [rbp+0x17fd0] (슬롯 사용횟수 236/15/10/15/1 · RE 2026-11-04_0.7.1-재핀판정) // ★0.7.0 frame 0x18028(−0x20) → p4 [rbp+0x18020] (슬롯 사용횟수 237/15/10/15/1 · RE 2026-10-28_0.7.0-재핀판정) // ★0.6.5 frame 0x18048(−0x10) → p4 [rbp+0x18040] (슬롯 사용횟수 227/16/8/15/1 일치 · RE 2026-10-21_0.6.5-재핀판정) // ★0.6.4 frame 0x18058 → p4 [rbp+0x18050] (인자 슬롯 전부 −0x80 · 사용 횟수 동일) // ★0.6.3 frame 0x180d8 → p4 [rbp+0x180d0] // ★0.6.2 frame: 0x18308 → p4 = [rbp+0x18300] (신 함수 본문 사용처 6/6 동일위치) // ~~0.6.1 frame: sub rsp,0x18248 → p4 = [rbp+0x18240]~~ (0.6.0 0x18258→0x18250 · 구 0x17480)
+        "mov r8, [rbp+0x185f0]",  // ★0.8.1 프레임 0x185f8 → 같은 스택 인자(프레임−8)
         "sub rsp, 0x20",
         "call {drv}",
         "add rsp, 0x20",
         "pop r11", "pop r10", "pop r9", "pop r8", "pop rdx", "pop rcx",
         // 스틸한 원본 2명령 재현
-        "mov qword ptr [rbp+0x16e10], -1",  // ★0.8.0 0x16dc8→0x16e10 // ★0.8.0b 0x16c50→0x16dc8 // ★0.7.4 0x16c60→0x16c50 // ★0.7.3 0x16c50→0x16c60 // ★0.7.1 0x16cb0→0x16c50 // ★0.7.0 0x16ca0→0x16cb0 // ★0.6.4 0x16cb8→0x16ca0 // ★0.6.3 0x16ee8→0x16cb8 // ★0.6.2 (0.6.1 0x16e80) (0.6.0 0x16e90 · 구 0x16bb8)
-        "mov qword ptr [rbp+0x20], -1",      // ★0.8.0 0x18→0x20 · 바로 뒤 신규 `mov [rbp+0x17fa0],-1` 은 RESUME(=DRIVE+0x13)에서 게임이 실행 // ★0.8.0b 0x10→0x18 // ★0.6.4 (0.6.0~0.6.3 [rbp+0x18] · 구 0x2070)
+        "mov qword ptr [rbx+0x3e0], -1",    // ★0.8.1
+        "mov qword ptr [rbx+0x18148], -1",  // ★0.8.1
         "jmp qword ptr [rip + {res}]",
         drv = sym par_drive_rust,
         res = sym PAR_DRESUME,
@@ -3495,7 +3513,7 @@ fn sel_to_item_id(sel: usize, finals: &[(u64, String)]) -> u64 {
 // ⚠0.5.1 = 0x2450f40 (구 0.5.0_3 = 0x2416070). 프롤로그 검증으로 오식별 방지.
 // 0.5.2: ~~0.5.1 0x2450f40~~ → 0x242f250 (**L1-UNIQUE**·53 instr·12B 프롤로그 실측 MATCH).
 //   ⚠0.5.1 때의 "구 0x2416070 금지" 경고와 동류 — 반드시 이 값만 쓸 것.
-const FN_DD_SETOPT_RVA: usize = 0x231800; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x1bfc80) 다중앵커 투표 14/14 size2428 동일(자체 프롤로그 검증 있음)
+const FN_DD_SETOPT_RVA: usize = 0x23e5a0; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x1bfc80) 다중앵커 투표 14/14 size2428 동일(자체 프롤로그 검증 있음)
 static DD_VALID: AtomicUsize = AtomicUsize::new(0);   // 0=미판정 1=유효 2=무효
 
 #[repr(C)]
@@ -3657,7 +3675,7 @@ unsafe fn install_itemconv_hook() -> Result<String, String> {
         .map(|s| format!("itemconv 0xf794c0 {}", s))
 }
 
-const COLLECT_RVA: usize = 0x23ea110; // 0.5.6 재핀   // ★0.5.5 ghidra-re 2방법: TypeId+cmovb+mov rsi,[rsi+0x1788] 결합시그 유일 + push8 12B 실측·.pdata 엔트리. ⚠구값 ~~0x18f2b50~~은 실은 0.5.3값(0.5.4선 죽어있었음) // (구0.5.1=0x16203f0, 145 instr)
+const COLLECT_RVA: usize = 0x309e560; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5 ghidra-re 2방법: TypeId+cmovb+mov rsi,[rsi+0x1788] 결합시그 유일 + push8 12B 실측·.pdata 엔트리. ⚠구값 ~~0x18f2b50~~은 실은 0.5.3값(0.5.4선 죽어있었음) // (구0.5.1=0x16203f0, 145 instr)
 static COLLECT_TRAMP: AtomicUsize = AtomicUsize::new(0);
 static COLLECT_HITS: AtomicU64 = AtomicU64::new(0);
 
@@ -3810,7 +3828,7 @@ const SIM_PROBE_ON: bool = false;
 // ★0.5.4(2026-08-08 ghidra-re 재핀): ~~0xeb6590(오답 — 재조사 시 켰다면 엉뚱한 함수 후킹)~~ → **0x13b3150**.
 //   근거=Game+0x1dc0/0x1dc8(engine)·+0x1dd0/0x1dd8(mode)·init플래그 +0x208a·SEED +0x40c 전 항목 0.5.1 채록과 일치(HIGH).
 //   완주 폴러(feedback.rs, 구 0x206dc10)=0x148a7c0 · sim 실행 본체(구 0x1a511a0 계열)=0x237c030.
-const ORACLE_RVA: usize = 0x15af8d0; // 0.5.6 재핀  // ★0.5.5(구0.5.4=0x13b3150) skeleton UNIQUE size5417·push8 확인 // 1틱 오케(run one tick), 프롤로그=HOOK_PROLOGUE12
+const ORACLE_RVA: usize = 0x175c240; // ★0.8.1 콜러 17=17 · `mov rcx,[rdx+0x1b40]` // 0.5.6 재핀  // ★0.5.5(구0.5.4=0x13b3150) skeleton UNIQUE size5417·push8 확인 // 1틱 오케(run one tick), 프롤로그=HOOK_PROLOGUE12
 static ORACLE_TRAMP: AtomicUsize = AtomicUsize::new(0);
 static ORACLE_GATE: AtomicBool = AtomicBool::new(false);      // loading ACCEPT시 ON = comp_test 스코프
 static ORACLE_CAPTURED: AtomicBool = AtomicBool::new(false);
@@ -4017,7 +4035,7 @@ static SLOT_HITS: AtomicU64 = AtomicU64::new(0);
 //   dealloc = 범용 함수가 **인라인화로 소멸**(0.5.2 형태의 함수가 0.5.3 .text 에 없음)
 //           ⟹ 그 본문과 동일한 `HeapFree(GetProcessHeap(), 0, ptr)` 를 직접 호출한다.
 //           (0.5.2 본문의 `align>16 → ptr-8` 보정은 align=1 호출이라 해당 없음)
-const RUST_ALLOC_RVA: usize = 0x3c78f60; // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x28f7df0) 다중앵커 투표 62/62 size927 동일 (game_alloc 소비처=slot/cosmetic OFF = inert)
+const RUST_ALLOC_RVA: usize = 0x3e8afa0; // ★0.8.1 // 0.5.6 재핀   // ★0.5.5(구0.5.4=0x28f7df0) 다중앵커 투표 62/62 size927 동일 (game_alloc 소비처=slot/cosmetic OFF = inert)
 static SELECTED_NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 unsafe fn game_alloc(size: usize, _align: usize) -> usize {

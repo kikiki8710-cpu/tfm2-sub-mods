@@ -189,11 +189,11 @@ impl StableMatchHook for Match {
                 let (mut ptrs, mut ents) = ([0usize; 16], [0usize; 16]);
                 for i in 0..n { unsafe { ptrs[i] = s.player_ptr(i as u64); ents[i] = s.ent_ptr(s.ent(i as u64)); } }
                 if !run.verified {
-                    // world 포인터 배치 검증: 개체 포인터의 HP(+0x6f0) == SDK 가 준 HP 인 선수가 있어야 한다
+                    // world 포인터 배치 검증: 개체 포인터의 HP(+0x10) == SDK 가 준 HP 인 선수가 있어야 한다
                     let mut ok = 0; let mut seen = 0;
                     for i in 0..n { let e = unsafe { s.ent(i as u64) }; if ents[i] == 0 || e == 0 { continue; } seen += 1;
                         let hp_api = unsafe { s.hp(e) }.map(|x| x.0).unwrap_or(usize::MAX);
-                        if unsafe { hooks::rd::<usize>(ents[i] + 0x6f0) } == hp_api { ok += 1; } }
+                        if unsafe { hooks::rd::<usize>(ents[i] + 0x10) } == hp_api { ok += 1; } }
                     // 0.8.0 진단: 선수 팀 칸(+0x940 · 0.8.0b +0x880) = SDK 팀인가 · 선수 포인터 == 개체 포인터인가(끝내기 텔레포트 팀 대조 근거)
                     let (mut tok, mut same) = (0, 0);
                     for i in 0..n { if ptrs[i] != 0 && ptrs[i] == ents[i] { same += 1; }

@@ -1,4 +1,4 @@
-협상 답지 (tfm2_negotiation_answer) v0.1.4 — 게임 0.8.0
+협상 답지 (tfm2_negotiation_answer) v0.1.8 — 게임 0.8.1
 =====================================================
 (English below)
 
@@ -11,6 +11,7 @@
     (게임의 실제 판정: 제시 연봉 + 보너스 조항의 기대 가치 ≥ 요구액)
   - 협상 정보 칸에 「수락선 X 이상」이 나옵니다. 지금 고른 계약 기간·팀 내 위상과
     넣은 보너스 조항(경기 출전·승리·POG·리그 순위)까지 반영한 금액입니다.
+  - 「협상 답 보기」 창에는 이 금액보다 낮게 부르면 협상이 깨지는 선도 나옵니다.
   - 협상 정보 칸 오른쪽 위의 「협상 답 보기」를 누르면 자세한 창이 열립니다.
     창 밖(어두운 부분)을 누르거나, X 또는 「협상 답 닫기」를 누르면 닫힙니다.
     · 계약 1~5년 × 팀 내 위상(핵심·주요·주전·후보·유망주) 모든 조합의 수락선 표
@@ -24,6 +25,10 @@
   - 판매 구단은 첫 제안 → 둘째 제안 → 셋째 제안부터 하한 순으로 내려옵니다.
     역제안을 받으면 창을 다시 열어 새 수락선을 확인하세요.
   - 스카우터가 없어도 하한이 보입니다.
+  - 앞으로 몇 번 더 제안할 수 있는지, 얼마보다 낮게 부르면 협상이 깨지는지도 나옵니다.
+    깨지면 7일 동안 다시 제안할 수 없습니다.
+  - 구단의 세 번째 역제안은 「최종 제안」입니다. 그다음 네 번째 제안이 마지막이고,
+    하한보다 조금이라도 낮으면 바로 깨집니다.
   - 협상 정보 칸에 「수락선 X 이상 · 하한 Y」가 나옵니다. 분할 지급·재이적 조항을 넣으면
     그 조항을 반영한 금액으로 바뀝니다. 「협상 답 보기」 창에는 조항별로 필요한 이적료가 나옵니다.
     (판매 구단은 분할 지급 12·24·36개월을 이적료의 97·93·88%로 보고, 재이적 p%는 0.3p%를 더해서 봅니다)
@@ -39,7 +44,8 @@
     금액이 조금 달라질 수 있습니다.
   - 세이브를 불러온 직후나 그날 오전에는 게임 자체가 하한을 아직 정하지 않아 아무것도 표시되지 않을 수
     있습니다. 시간을 조금 진행한 뒤 다시 열어 보세요.
-  - 이적 시장 마감 2일 전부터는 판매 구단이 곧바로 하한을 부르는데, 모드는 마감일을 몰라 이 경우를 반영하지 못합니다.
+  - 이적 시장 마감 2일 전부터는 판매 구단이 곧바로 하한을 부르는데, 모드는 마감일을 몰라
+    첫 제안의 수락선에는 이 경우를 반영하지 못합니다(구단이 「최종」을 부른 뒤에는 맞게 나옵니다).
   - 다른 구단과 경쟁 입찰 중이면 실제 하한이 표시보다 조금 높을 수 있습니다.
   - 두 번째 제안부터 하한의 30% 미만을 제시하면 협상이 결렬됩니다(게임 원래 규칙).
   - 보너스 금액을 「직접 입력」하면 그 금액은 수락선에 반영되지 않습니다. 목록에서 고른 금액만 반영됩니다.
@@ -53,11 +59,11 @@
     deal_firm_number 하한이 높아도 「거의 물러서지 않을 것」 대신 금액 표시
 
 설치: mods\tfm2_negotiation_answer\ 에 dll 과 mod.mod_info 를 넣고 게임 모드 메뉴에서 켭니다.
-게임 0.8.0 전용입니다. 다른 버전에서는 게임이 모드를 끄고, 모드도 시작할 때 게임 코드를 확인해
+게임 0.8.1 전용입니다. 다른 버전에서는 게임이 모드를 끄고, 모드도 시작할 때 게임 코드를 확인해
 맞지 않는 부분은 건드리지 않습니다. 로그: 모드 폴더의 tfm2_negotiation_answer.txt
 
 
-Negotiation Answer (tfm2_negotiation_answer) v0.1.4 — game 0.8.0
+Negotiation Answer (tfm2_negotiation_answer) v0.1.8 — game 0.8.1
 =================================================================
 
 Shows exactly what a player or a selling club will accept in re-sign, recruitment and transfer
@@ -72,6 +78,7 @@ negotiations, so you don't have to guess.
     X, or "Hide answer" to close it.
       - acceptance line for every contract length (1-5 yrs) x squad status
       - how much salary each bonus is worth, per squad status
+      - the amount below which the talks break down
       - "Line X - bonus (Y) = Z" and "Minimum Z" at the bottom right
   - The game's own text may round amounts. The mod always rounds UP, so you can offer exactly what it shows.
 
@@ -81,6 +88,10 @@ negotiations, so you don't have to guess.
   - The selling club comes down offer by offer: 1st offer -> 2nd offer -> floor from the 3rd offer.
     After a counter-offer, reopen the window to see the new line.
   - The floor is shown even without a scout.
+  - It also shows how many offers you have left and the amount below which the talks break down.
+    After a breakdown you can't bid for that player again for 7 days.
+  - The club's 3rd counter-offer is its "final offer". Your 4th bid is the last one:
+    anything below the floor ends the talks.
   - Installment and sell-on clauses are taken into account; "Show answer" lists the fee needed with each clause.
     (The club values 12/24/36-month installments at 97/93/88% and adds 0.3p% for a p% sell-on clause)
 
@@ -95,11 +106,11 @@ Notes
   - Right after loading a save, or early in the day, the game may not have set the floor yet and nothing is shown.
     Advance time a little and reopen the window.
   - Two days before the transfer window closes the club goes straight to its floor; the mod doesn't know the
-    deadline and doesn't reflect this.
+    deadline and can't reflect this for your first bid (it is right once the club has made its final offer).
   - During a bidding war with other clubs the real floor can be a bit higher.
   - From the 2nd offer, offering under 30% of the floor ends the talks (game rule).
   - Bonus amounts typed with "Direct Input" are not counted; only amounts picked from the list are.
 
 Settings: tfm2_negotiation_answer.cfg in the mod folder (created on first run; restart the game after editing).
 Install: put the dll and mod.mod_info in mods\tfm2_negotiation_answer\ and enable it in the game's mod menu.
-Game 0.8.0 only. Log: tfm2_negotiation_answer.txt in the mod folder.
+Game 0.8.1 only. Log: tfm2_negotiation_answer.txt in the mod folder.

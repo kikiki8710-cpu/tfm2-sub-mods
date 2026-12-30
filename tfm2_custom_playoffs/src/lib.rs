@@ -374,8 +374,8 @@ fn init(host: &StableHost) -> StableMod {
     let mut module = StableMod::new(MOD_ID);
     let version = host.game_version();
     // ★0.8.0b(2026-12-03): 게임 버전 게이트 (0,7,4) → (0,8,0) — 0.8.0b 마이그 때 native.rs 만 재핀하고 이 줄을 놓쳐 기능 전체가 꺼졌다(deploy-verify FAIL)
-    // ★v0.2.5(12-03): 한 소스로 0.7.4·0.8.0 둘 다 빌드(주소는 native::LAYOUTS 가 실행 파일로 고른다 · SDK 는 빌드 때 고름)
-    if matches!((version.major, version.minor, version.patch), (0, 7, 4) | (0, 8, 0)) {
+    // ★v0.2.5(12-03): 한 소스로 0.7.4·0.8.1 둘 다 빌드(주소는 native::LAYOUTS 가 실행 파일로 고른다 · SDK 는 빌드 때 고름)
+    if matches!((version.major, version.minor, version.patch), (0, 7, 4) | (0, 8, 1)) {
         let bridge = Arc::new(Mutex::new(Bridge::default()));
         module.set_extension(ui::Editor::new(bridge.clone()));
         module.set_server_extension(Server(bridge));

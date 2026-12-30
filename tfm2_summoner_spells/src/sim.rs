@@ -49,17 +49,17 @@ impl Sim {
         let s = self.s(); let n = s.tower_count().min(64);
         (0..n).map(|k| { let id = s.tower_id_at(k); let (t, a) = s.get_entity(id).map_or((9, false), |x| (x.team() as u64, x.is_alive())); (id as u64 + 1, t, a) }).collect()
     }
-    /// 개체 포인터 — 게임 world vtable +0x208(계산기 Sim::ent_ptr 와 같음 · 0.7.4)
+    /// 개체 포인터 — 게임 world vtable +0x210(계산기 Sim::ent_ptr 와 같음 · 0.8.1, 0.8.0 까지 +0x208)
     pub unsafe fn ent_ptr(&self, e: u64) -> usize {
         if e == 0 { return 0; }
         let Some((w, v)) = self.world() else { return 0 };
-        let f: unsafe extern "win64" fn(usize, usize) -> usize = std::mem::transmute(*((v + 0x208) as *const usize));
+        let f: unsafe extern "win64" fn(usize, usize) -> usize = std::mem::transmute(*((v + 0x210) as *const usize));
         let p = f(w, e as usize - 1); if p < 0x10000 { 0 } else { p }
     }
-    /// 선수 포인터 — world vtable +0x180(계산기 Sim::player_mut · AI 판단 함수 인자 대조용)
+    /// 선수 포인터 — world vtable +0x188(계산기 Sim::player_mut · AI 판단 함수 인자 대조용)
     pub unsafe fn player_ptr(&self, h: u64) -> usize {
         let Some((w, v)) = self.world() else { return 0 };
-        let f: unsafe extern "win64" fn(usize, usize) -> usize = std::mem::transmute(*((v + 0x180) as *const usize));
+        let f: unsafe extern "win64" fn(usize, usize) -> usize = std::mem::transmute(*((v + 0x188) as *const usize));
         f(w, h as usize)
     }
     pub unsafe fn sp_heal(&self, caster: u64, target: u64, amt: usize) { if caster > 0 && target > 0 { self.s().heal(caster as usize - 1, target as usize - 1, amt); } }

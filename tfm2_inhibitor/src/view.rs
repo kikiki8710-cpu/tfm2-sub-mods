@@ -11,7 +11,7 @@ use crate::mem::*;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-pub const RVA_KEYRES: usize = 0x26bb670;
+pub const RVA_KEYRES: usize = 0x26afdc0; // (0.8.0 0x26bb670)
 pub const PRO_KEYRES: [u8; 16] = [0x55, 0x56, 0x57, 0x48, 0x83, 0xec, 0x70, 0x48, 0x8d, 0x6c, 0x24, 0x70, 0x48, 0xc7, 0x45, 0xf8];
 
 const K_BLUE_TOWER: &[u8] = b"asset/base/aseprite_resources/ingame/blue_tower";

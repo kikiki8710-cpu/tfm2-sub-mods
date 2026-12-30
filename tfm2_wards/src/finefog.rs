@@ -7,15 +7,18 @@
 //!   (한 화소 = 지도 1,937,454/296 = 6545.45 · 가로는 반 화소 왼쪽으로 · 자료는 협곡 자체 세밀 시야) → 30×30 표에 넣은 와드(fog.rs)가 버려진다.
 //! 그래서 그 call 바로 뒤(게임 코드 0x3541fa7 · 0x3545e9a — 협곡이 안 건드리는 자리)에 걸어, 방금 넣은 명령의 자료가 30×30 이 아니면
 //!   와드 시야(칸 시야 목록 안 + 와드 자리에서 반지름 안)를 그 자료에 「보임」 값으로 칠한다. 30×30(바닐라)이면 손대지 않는다(fog.rs 가 이미 넣음).
+//! ⚠위 주소·칸은 0.8.0 것. 0.8.1 = 본화면 0x396b053(목록 [rbp+0x9e0]) · 미니맵 0x396f1b3(목록 [rbp+0xae8]) — 짜임새는 같다.
+//!   협곡 dll 안 자리(SR_*)는 협곡 0.8.0 판 것 그대로(바이트가 다르면 안 건다 · 협곡 0.8.1 판은 미확인).
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
 
-const SITE_MAIN: usize = 0x3541fa7;
-const SITE_MINI: usize = 0x3545e9a;
-/// 본화면: inc rsi ; mov [rbp+0x9d8],rsi ; mov [rbp+0xaf8],r14
-const ORIG_MAIN: [u8; 17] = [0x48, 0xff, 0xc6, 0x48, 0x89, 0xb5, 0xd8, 0x09, 0x00, 0x00, 0x4c, 0x89, 0xb5, 0xf8, 0x0a, 0x00, 0x00];
-/// 미니맵: inc rsi ; mov [rbp+0xae0],rsi ; lea rdx,[rip+0x159fefb](→ 0x4ae5da6)
-const ORIG_MINI: [u8; 17] = [0x48, 0xff, 0xc6, 0x48, 0x89, 0xb5, 0xe0, 0x0a, 0x00, 0x00, 0x48, 0x8d, 0x15, 0xfb, 0xfe, 0x59, 0x01];
-const MINI_LEA_TARGET: usize = 0x4ae5da6;
+const SITE_MAIN: usize = 0x396b053;
+const SITE_MINI: usize = 0x396f1b3;
+/// 본화면: inc rsi ; mov [rbp+0x9e8],rsi — 덮는 건 이 10바이트뿐.
+///   ⚠v0.2.7: 자리+10 은 게임이 안개를 건너뛸 때(데스매치 [GameView+0x158]==2 · 전부 보임 +0x15a) 바로 뛰어드는 곳이다
+///   (0x396acbf·0x396accd → 0x396b05d · 0x396f04a·0x396f057 → 0x396f1bd). v0.2.6 까지는 17바이트를 덮어 그 점프가 우리 주소 한가운데로 떨어졌다.
+const ORIG_MAIN: [u8; 10] = [0x48, 0xff, 0xc6, 0x48, 0x89, 0xb5, 0xe8, 0x09, 0x00, 0x00];
+/// 미니맵: inc rsi ; mov [rbp+0xaf0],rsi
+const ORIG_MINI: [u8; 10] = [0x48, 0xff, 0xc6, 0x48, 0x89, 0xb5, 0xf0, 0x0a, 0x00, 0x00];
 const TAG: usize = 0x8000_0000_0000_000b;
 
 pub static HOOKED: AtomicU8 = AtomicU8::new(0);
@@ -155,6 +158,7 @@ unsafe fn install_sr() -> String {
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> usize;
     fn VirtualAlloc(addr: usize, size: usize, t: u32, p: u32) -> usize;
+    fn VirtualFree(addr: usize, size: usize, t: u32) -> i32;
     fn VirtualProtect(addr: usize, size: usize, p: u32, old: *mut u32) -> i32;
     fn FlushInstructionCache(h: isize, addr: usize, size: usize) -> i32;
 }
@@ -165,7 +169,7 @@ unsafe extern "win64" fn on_push(rbp: usize, idx: usize, kind: usize) {
 }
 
 fn paint(rbp: usize, idx: usize, kind: usize) {
-    let (vec_at, stride, off) = if kind == 0 { (0x9d0, 0xd0, 0) } else { (0xad8, 0xe8, 0x18) };
+    let (vec_at, stride, off) = if kind == 0 { (0x9e0, 0xd0, 0) } else { (0xae8, 0xe8, 0x18) };
     let Some(list) = crate::mem::word(rbp + vec_at) else { return };
     if list < 0x10000 || idx > 100_000 { return; }
     let cmd = list + idx * stride + off;
@@ -252,21 +256,36 @@ fn stub(func: usize, kind: u8, tail: &[u8], ret: usize) -> Vec<u8> {
     c
 }
 
-unsafe fn hook_one(base: usize, site: usize, orig: &[u8; 17], tail: &[u8], kind: u8) -> String {
+/// at 에서 5바이트 점프(rel32)로 닿는 실행 메모리 한 장(64KB 칸을 가까운 데부터 찾는다)
+unsafe fn alloc_near(at: usize) -> usize {
+    let g = at & !0xffff;
+    for k in 1..0x7000usize {
+        for a in [g.wrapping_sub(k << 16), g.wrapping_add(k << 16)] {
+            if a < 0x1_0000 || a >= 1 << 47 { continue; }
+            let p = VirtualAlloc(a, 4096, 0x3000, 0x40);
+            if p != 0 { if rel32(at, p).is_some() { return p; } VirtualFree(p, 0, 0x8000); }
+        }
+    }
+    0
+}
+/// at 의 5바이트 점프가 to 로 가는 rel32
+fn rel32(at: usize, to: usize) -> Option<i32> { i32::try_from(to as i64 - (at as i64 + 5)).ok() }
+
+unsafe fn hook_one(base: usize, site: usize, orig: &[u8; 10], kind: u8) -> String {
     let at = base + site;
-    let mut cur = [0u8; 17];
+    let mut cur = [0u8; 10];
     if !crate::mem::read_buf(at, &mut cur) { return format!("{site:#x} 못 읽음"); }
     if &cur != orig { return format!("{site:#x} 자리 다름 {:02x?}", cur); }
-    let code = stub(on_push as *const () as usize, kind, tail, at + 17);
-    let tr = VirtualAlloc(0, 512, 0x3000, 0x40);
-    if tr == 0 { return format!("{site:#x} 할당 실패"); }
+    let code = stub(on_push as *const () as usize, kind, orig, at + 10);
+    let tr = alloc_near(at);
+    let Some(rel) = (if tr == 0 { None } else { rel32(at, tr) }) else { return format!("{site:#x} 가까운 메모리 할당 실패") };
     std::ptr::copy_nonoverlapping(code.as_ptr(), tr as *mut u8, code.len());
-    let mut patch = vec![0xffu8, 0x25, 0, 0, 0, 0]; patch.extend_from_slice(&tr.to_le_bytes()); patch.extend_from_slice(&[0x90, 0x90, 0x90]);
+    let mut patch = [0x90u8; 10]; patch[0] = 0xe9; patch[1..5].copy_from_slice(&rel.to_le_bytes());
     let mut old = 0u32;
-    if VirtualProtect(at, 17, 0x40, &mut old) == 0 { return format!("{site:#x} 보호 해제 실패"); }
-    std::ptr::copy_nonoverlapping(patch.as_ptr(), at as *mut u8, 17);
-    VirtualProtect(at, 17, old, &mut old);
-    FlushInstructionCache(-1, at, 17);
+    if VirtualProtect(at, 10, 0x40, &mut old) == 0 { return format!("{site:#x} 보호 해제 실패"); }
+    std::ptr::copy_nonoverlapping(patch.as_ptr(), at as *mut u8, 10);
+    VirtualProtect(at, 10, old, &mut old);
+    FlushInstructionCache(-1, at, 10);
     HOOKED.fetch_add(1, Relaxed);
     format!("{site:#x} 설치({} B)", code.len())
 }
@@ -276,11 +295,20 @@ pub fn install() -> String {
     unsafe {
         let base = GetModuleHandleW(std::ptr::null());
         if base == 0 { return "세밀 안개 훅: 게임 모듈 없음".into(); }
-        let a = hook_one(base, SITE_MAIN, &ORIG_MAIN, &ORIG_MAIN, 0);
-        // 미니맵: lea rdx,[rip+X] 는 옮기면 주소가 틀어지므로 mov rdx,절대주소 로 바꿔 담는다
-        let mut tail = ORIG_MINI[..10].to_vec();
-        tail.extend_from_slice(&[0x48, 0xba]); tail.extend_from_slice(&(base + MINI_LEA_TARGET).to_le_bytes());
-        let b = hook_one(base, SITE_MINI, &ORIG_MINI, &tail, 1);
+        let a = hook_one(base, SITE_MAIN, &ORIG_MAIN, 0);
+        let b = hook_one(base, SITE_MINI, &ORIG_MINI, 1);
         format!("세밀 안개 훅: 본화면 {a} · 미니맵 {b}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn near_jump_and_stub() {
+        assert_eq!(rel32(0x1000, 0x1005), Some(0)); assert_eq!(rel32(0x1_0000_0000_0000, 0x1000), None);
+        let at = near_jump_and_stub as usize; let p = unsafe { alloc_near(at) };
+        assert!(p != 0 && rel32(at, p).is_some());
+        let c = stub(0x1122_3344_5566, 1, &ORIG_MINI, 0x7788_99aa_bbcc); assert!(c.len() < 4096);
+        println!("STUB {}", c.iter().map(|b| format!("{b:02x}")).collect::<String>());
     }
 }

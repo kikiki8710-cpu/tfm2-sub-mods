@@ -1,10 +1,11 @@
-//! Match geometry for TFM2 0.8.0. Map mods can change the game's coordinate-to-cell conversion.
+//! Match geometry for TFM2 0.8.1. Map mods can change the game's coordinate-to-cell conversion.
 use crate::hooks::{self, GAME_BASE};
 
 const CELLS: usize = 30;
 const VANILLA: i64 = 960_000;
-const WALL_CACHE: usize = 0xb280;
-const CELL_INSTRUCTION: usize = 0x1baa2ac;
+/// World slot holding the pointer to the shared map tables (0.8.1; it used to be a per-World cache of Vecs).
+const MAP_TABLES: usize = 0xef30;
+const CELL_INSTRUCTION: usize = 0x18aa104;
 
 pub struct Geometry {
     extent: (i64, i64),
@@ -85,21 +86,24 @@ impl Geometry {
             return;
         }
         let Some(world) = world else { return };
-        // Each cell contains a Vec<(x, y)> of visible cells. Wall cells have an empty list.
-        // Same World cache used by the Wards mod.
-        const ROW_SIZE: usize = 24;
-        let mut cache = [0; CELLS * CELLS * ROW_SIZE];
-        if !hooks::read_bytes(world + WALL_CACHE, &mut cache) {
+        // 0.8.1: the list of cells visible from each cell is one u16 array, with a u32 end index per cell.
+        // Wall cells have an empty list. Same tables the Wards mod reads.
+        let Some(tables) = hooks::read_word(world + MAP_TABLES).filter(|&p| p >= 0x10000) else { return };
+        let word = |offset: usize| hooks::read_word(tables + offset).unwrap_or(0);
+        let (pointer, count, total) = (word(0x18), word(0x20), word(0x38));
+        let mut ends = [0; CELLS * CELLS * 4];
+        if count != CELLS * CELLS || pointer < 0x10000 || total == 0 || !hooks::read_bytes(pointer, &mut ends) {
             return;
         }
         let mut walls = Vec::with_capacity(CELLS * CELLS);
-        for row in cache.chunks_exact(ROW_SIZE) {
-            let word = |offset| u64::from_le_bytes(row[offset..offset + 8].try_into().unwrap());
-            let (capacity, pointer, len) = (word(0), word(8), word(16));
-            if len > capacity || len > 900 || (len != 0 && pointer < 0x10000) {
+        let mut start = 0;
+        for end in ends.chunks_exact(4) {
+            let end = u32::from_le_bytes(end.try_into().unwrap()) as usize;
+            if end < start || end > total || end - start > CELLS * CELLS {
                 return;
             }
-            walls.push(u8::from(len == 0));
+            walls.push(u8::from(end == start));
+            start = end;
         }
         if walls.contains(&0) {
             self.walls = walls;

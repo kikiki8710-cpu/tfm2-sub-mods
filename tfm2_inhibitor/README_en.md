@@ -31,7 +31,7 @@ Delete the file to get the defaults back. Main settings:
   The Cannon Minions mod copies those values when it first creates its own settings file.
 
 ## Notes
-- Built for game 0.8.0. Other game versions disable the mod automatically.
+- Built for game 0.8.1. Other game versions disable the mod automatically.
 - Only 5v5 matches change. 2v2, 3v3 and the tutorial stay vanilla.
 - Works together with Elemental & Elder Serpen.
 - Code mod (native DLL, Windows only).

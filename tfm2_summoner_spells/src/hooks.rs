@@ -1,6 +1,6 @@
 //! 게임 AI 판단 함수의 반환값 잡기(소환사 주문 시점 신호) — 계산기 probe.rs 의 입구 점프(디투어) 방식을 옮긴 것.
-//! 0.8.0 정식 RVA(12-09 마이그 · 0.8.0b 값·근거 = REPORT tfm2_summoner_spells\RE\2026-12-09_0.8.0-재핀판정.md).
-//! ⚠엔진(engine.rs)은 신호를 이 RVAS 값으로 구분한다 → 주소를 바꾸면 tools/port_engine.py 의 ADDR 표도 같이 바꿀 것.
+//! 0.8.1 RVA(12-30 마이그 · 근거 = REPORT tfm2_summoner_spells\RE\2026-12-30_0.8.1-마이그.md).
+//! ⚠엔진(engine.rs)은 신호를 이 RVAS 값으로 구분한다 → 계산기 spells.rs 와 같은 값이어야 한다.
 //! 프레임 스택은 스레드별, 신호·선수/개체 포인터 표·텔레포트 주입 상태는 World별이다.
 //! 개체 표가 없는 World에선 AI 판단 훅이 건드리지 않는다.
 //! 입구 명령을 모르면(다른 모드가 이미 고쳤거나 버전이 다르면) 그 함수는 걸지 않는다(신호만 빠지고 게임은 그대로).
@@ -11,25 +11,30 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 pub static GAME_BASE: AtomicUsize = AtomicUsize::new(0);
 /// 칸 순서 = 설치 순서. 0~3 판단 신호 · 4~6 시전 개시(스킬1·스킬2·궁 — 점멸 회피) ·
-/// 7~13 = 12-09 텔레포트: 합류 이득 · 내 도착틱 · 큰 플랜 처리 · 넥서스 마무리 시뮬 · 참가자 술어 · 가장 가까운 구조물 · 도착틱(끝내기 주입)
-/// 14~15 = 12-10 텔포 오는 아군: 「벗어나기 전에 죽나」(합류 이득 참가 아군 관문) · 합류 이득 전투 시뮬(RE 2026-12-10_합류이득-참가아군-텔포주입)
-pub const RVAS: [usize; 18] = [0xfbd7f0, 0xf79e40, 0x1052070, 0x121f070, 0x1f4ad50, 0x1f3ba80, 0x1f428a0,
-    0x1051290, 0x104e7c0, 0xfa8780, 0x10784f0, 0x1086f90, 0x1071870, 0x1086140, 0x10486f0, 0x104fd50,
-    0x1c2bcb0, 0x1c44a50];
-// The two 0.8.0 core tick variants take World in RCX and a context in RDX.
-// Both increment World+0x143e8 and refresh vision before returning.
-const WORLD_TICK: usize = 16;
-/// 합류 이득 안의 「나」 도착틱 호출 복귀 주소(0x104e7c0 을 0x1051290 이 두 번째로 부른 자리 · 0.8.0b 0x1221cae)
-const RET_MYARR: usize = 0x10517da;
-/// 12-10 합류 이득 아군 반복문의 0x10486F0 호출 복귀 · 시뮬 ①(아군만) 호출 복귀 — 이 두 자리에서만 손댄다(0x10486F0 호출처 21곳 · 캐시 오염 방지 = 원본 결과를 받은 뒤 반환만 덮음)
-const RET_PRED: usize = 0x10515bb;
-const RET_SIM1: usize = 0x10519a9;
+/// 7~12 = 12-09 텔레포트: 합류 이득 · 내 도착틱 · 큰 플랜 처리 · 넥서스 마무리 시뮬 · 참가자 술어 · 가장 가까운 구조물
+///   (끝내기 주입의 도착틱은 0.8.1 에서 시뮬 안에 펼쳐져 함수가 없다 → mid.rs 가 결과 자리에서 바꾼다)
+/// 13~14 = 12-10 텔포 오는 아군: 「벗어나기 전에 죽나」(합류 이득 참가 아군 관문) · 합류 이득 전투 시뮬(RE 2026-12-10_합류이득-참가아군-텔포주입)
+pub const RVAS: [usize; 19] = [0xfafde0, 0x1216b00, 0x111da00, 0x11a2860, 0x1e1c510, 0x1e09d30, 0x1e11cb0,
+    0x111cc90, 0x111a320, 0xf9c2e0, 0x129b970, 0x12b2cf0, 0x1291450, 0x11144c0, 0x111b7d0,
+    0x1e57a20, 0x1e73a60, 0x1e85a20, 0x18d0310];
+// The three core tick variants take World in RCX and a context in RDX (MOBA first: the one real matches use).
+// All increment World+0xef28 and refresh vision before returning.
+// 세 종류를 모두 감싸도 AI 판단 신호는 여기서 안 나온다(시험: 월드 틱 9자리를 다 감싸도 0회) → 아래 AI_STEP 도 감싼다.
+const WORLD_TICK: usize = 15;
+/// 경기 한 걸음(0x175c240)이 월드 틱을 부른 **뒤에 따로** 부르는 「선수 전원의 AI 판단」(vtable +0x20 · World = RDX).
+/// 판단 신호(도망·추격·합류 이득·큰 플랜 …)는 전부 여기서 나온다 → 월드 틱만 감싸면 신호가 하나도 안 잡힌다(0.3.6~0.3.7 결함 · 0.3.8 에서 고침).
+const AI_STEP: usize = 18;
+/// 합류 이득 안의 「나」 도착틱 호출 복귀 주소(0x111a320 을 0x111cc90 이 부른 자리)
+const RET_MYARR: usize = 0x111d127;
+/// 12-10 합류 이득 아군 반복문의 0x11144c0 호출 복귀 · 시뮬 ①(아군만) 호출 복귀 — 이 두 자리에서만 손댄다(0x11144c0 은 여러 곳에서 부름 · 캐시 오염 방지 = 원본 결과를 받은 뒤 반환만 덮음)
+const RET_PRED: usize = 0x111cf87;
+const RET_SIM1: usize = 0x111d300;
 const MARK_PRED: usize = 0x7EED_F1F1_0000_0002;
-/// 선수(world vt+0x180) 팀 칸 u64 0/1 — 0.8.0 +0x940(0.8.0b +0x880 · 0.7.4 +0x820)
+/// 선수(world vt+0x188) 팀 칸 u64 0/1 — 0.8.1 도 +0x940
 pub const PLAYER_TEAM: usize = 0x940;
-/// 큰 플랜 처리 핸들러의 큰 플랜 태그 칸 — 0.8.0 +0x1B80(0.8.0b +0x1BD0 · 이름 게터 0x10a7880 인자)
-const H_BIGPLAN: usize = 0x1b80;
-pub fn is_cast(rva: usize) -> bool { matches!(rva, 0x1f4ad50 | 0x1f3ba80 | 0x1f428a0) }
+/// 큰 플랜 처리 핸들러의 큰 플랜 태그 칸 — 0.8.1 +0x1DB0(0.8.0 +0x1B80)
+const H_BIGPLAN: usize = 0x1db0;
+pub fn is_cast(rva: usize) -> bool { matches!(rva, 0x1e1c510 | 0x1e09d30 | 0x1e11cb0) }
 pub static AIREACH: [[AtomicUsize; 16]; 16] = [const { [const { AtomicUsize::new(0) }; 16] }; 16]; // 계산기 진단용(게임에선 안 씀)
 pub static AIREACH_T: [[AtomicUsize; 16]; 16] = [const { [const { AtomicUsize::new(usize::MAX) }; 16] }; 16];
 /// 계산기 진단(주입 시뮬 원본 out 도 신호로) — 게임에선 엔진 dbg 가 꺼져 있어 안 씀
@@ -38,7 +43,9 @@ static MOD_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::n
 pub fn set_mod_dir(p: std::path::PathBuf) { let _ = MOD_DIR.set(p); }
 pub fn mod_file(name: &str) -> Option<String> { MOD_DIR.get().map(|d| d.join(name).to_string_lossy().into_owned()) }
 const TPS: usize = 60;
-const MARK: usize = 0x7EED_F1F1_0000_0001;
+#[path = "mid.rs"] pub mod mid;
+/// 끝내기 주입 상태(mid.rs 가 읽음) — 이 스레드의 것
+pub(crate) fn mid_inj() -> [usize; 7] { T.try_with(|t| t.try_borrow().map_or([0; 7], |t| t.inj)).unwrap_or([0; 7]) }
 
 #[derive(Clone, Copy)]
 struct Fr { slot: usize, ret: usize, rsp: usize, a: [usize; 8], prior_world: Option<usize> }
@@ -226,9 +233,9 @@ std::arch::global_asm!(
     f = sym ssp_det_enter,
 );
 extern "C" { fn ssp_ret_stub(); fn ssp_det_common(); }
-static CONT: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
-pub static CALLS: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
-pub static HITS: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
+static CONT: [AtomicUsize; 19] = [const { AtomicUsize::new(0) }; 19];
+pub static CALLS: [AtomicUsize; 19] = [const { AtomicUsize::new(0) }; 19];
+pub static HITS: [AtomicUsize; 19] = [const { AtomicUsize::new(0) }; 19];
 
 /// regs: +0 r9 · +8 r8 · +0x10 rdx · +0x18 rcx · +0x20 칸 · +0x28 = 입구 rsp(복귀 주소 자리)
 #[no_mangle]
@@ -241,9 +248,9 @@ extern "C" fn ssp_det_enter(slot: usize, regs: usize) -> usize {
         let rsp = regs + 0x28;
         let rva = RVAS[slot];
         if slot >= WORLD_TICK {
-            let world = r(0x18);
+            let (world, context) = if slot == AI_STEP { (r(0x10), 0) } else { (r(0x18), r(0x10)) };
             if !ok_ptr(world) || !FRAMES.with(|f| f.borrow().len() < 1024) { return; }
-            let prior_world = start_native_tick(world, r(0x10));
+            let prior_world = start_native_tick(world, context);
             FRAMES.with(|f| f.borrow_mut().push(Fr {
                 slot, ret: rd(rsp), rsp, a: [world, 0, 0, 0, 0, 0, 0, 0], prior_world: Some(prior_world),
             }));
@@ -254,24 +261,24 @@ extern "C" fn ssp_det_enter(slot: usize, regs: usize) -> usize {
         let Ok(Some(ents)) = T.try_with(|t| t.try_borrow().ok().map(|t| t.ents)) else { return };
         if ents.iter().all(|&e| e == 0) { return; }
         let (mut a4, a5) = if is_cast(rva) {
-            // 12-02 점멸 회피: 시전 개시 함수는 이번 경기 챔피언일 때만 · 입구의 행동 상태(ent+0xd0)·즉시 대기열 길이(ent+0x310)를 a4·a5 에
+            // 12-02 점멸 회피: 시전 개시 함수는 이번 경기 챔피언일 때만 · 입구의 행동 상태(ent+0x380)·즉시 대기열 길이(ent+0x180)를 a4·a5 에
             let e = r(0x18);
             if !crate::spcfg::c().dodge_on { return; }
             if e == 0 || !ents.contains(&e) { return; }
-            (rd::<usize>(e + 0xd0), rd::<usize>(e + 0x310))
+            (rd::<usize>(e + 0x380), rd::<usize>(e + 0x180))
         } else { (rd(rsp + 0x28), rd(rsp + 0x30)) };
         let (mut a6, mut a7) = (rd::<usize>(rsp + 0x38), rd::<usize>(rsp + 0x40));
         let mut skip = false;
         match rva {
             // 12-09 합류 이득(sret, a2, ctx, 선수, 내 챔피언 +0x28, 교전 대상 적 +0x30, 핸들러 +0x38, bool a8 +0x40, horizon초 a9 +0x48)
-            0x1051290 => {
+            0x111cc90 => {
                 a6 = rd(rsp + 0x40); a7 = rd(rsp + 0x48);
                 let s = r(0x18);
                 let _ = T.try_with(|t| { if let Ok(mut t) = t.try_borrow_mut() { t.myarr = usize::MAX; t.subbed = 0; t.tpadd.clear(); if ok_ptr(s) { for k in 0..10 { t.sret[k] = rd::<usize>(s + 8 * k); } } } });
             }
             // 12-10 「벗어나기 전에 죽나」(ctx rcx, a3 rdx, X 선수 r8, 아군 챔피언 r9, 적 목록 [rsp+0x28], 적 수 [rsp+0x30]) — 합류 이득 아군 반복문에서만.
             //   그 아군이 텔포 채널 중이고 착지점이 이 싸움의 적 근처(when.teleport.ally_near_target 칸)면 복귀 때 참으로 → 참가 아군(도착 0)으로 들어간다
-            0x10486f0 => {
+            0x11144c0 => {
                 if rd::<usize>(rsp) != GAME_BASE.load(Relaxed) + RET_PRED || !crate::spcfg::c().tp_incoming { return; }
                 let c = r(0); let Some(i) = (0..16).find(|&i| c != 0 && ents[i] == c) else { return };
                 let (left, lx, ly) = T.try_with(|t| t.try_borrow().map_or((0, 0, 0), |t| (t.arr[4][i], t.arr[5][i] as i64, t.arr[6][i] as i64))).unwrap_or((0, 0, 0));
@@ -279,19 +286,19 @@ extern "C" fn ssp_det_enter(slot: usize, regs: usize) -> usize {
                 let _ = T.try_with(|t| { if let Ok(mut t) = t.try_borrow_mut() { t.arr[7][i] += 1; } });
                 let (el, en) = (rd::<usize>(rsp + 0x28), rd::<usize>(rsp + 0x30));
                 let near = (crate::spcfg::c().tp_ally_near * 12000.0) as i64;
-                let close = ok_ptr(el) && en <= 5 && (0..en).any(|k| { let e = rd::<usize>(el + 8 * k); ok_ptr(e) && { let (x, y) = (rd::<i64>(e + 0x6e0), rd::<i64>(e + 0x6e8)); (x - lx).pow(2) + (y - ly).pow(2) <= near * near } });
+                let close = ok_ptr(el) && en <= 5 && (0..en).any(|k| { let e = rd::<usize>(el + 8 * k); ok_ptr(e) && { let (x, y) = (rd::<i64>(e), rd::<i64>(e + 8)); (x - lx).pow(2) + (y - ly).pow(2) <= near * near } });
                 if !close { return; }
                 a4 = MARK_PRED;
             }
             // 12-10 합류 이득 전투 시뮬 ①(아군만) 진입 — 위에서 넣은 텔포 선수의 도착틱 칸(0 = 이미 싸움 안)을 min(남은 채널 틱, horizon)으로.
             //   ②·③ 은 ① 뒤에 이 배열을 복제해 쓰므로 여기서 한 번만 고친다 · 캐시 키에 도착틱이 들어가 잘못 재사용 없음. 복귀는 안 본다
-            0x104fd50 => {
+            0x111b7d0 => {
                 if rd::<usize>(rsp) != GAME_BASE.load(Relaxed) + RET_SIM1 { return; }
                 let b = r(0); if !ok_ptr(b) { return; }
                 let _ = T.try_with(|t| { if let Ok(mut t) = t.try_borrow_mut() {
                     if t.tpadd.is_empty() { return; }
                     let hz = FRAMES.with(|frames| frames.borrow().iter().rev().take_while(|p| p.prior_world.is_none())
-                        .find(|p| RVAS[p.slot] == 0x1051290).map_or(6 * TPS, |p| (p.a[7] as u32 as usize).saturating_mul(TPS)));
+                        .find(|p| RVAS[p.slot] == 0x111cc90).map_or(6 * TPS, |p| (p.a[7] as u32 as usize).saturating_mul(TPS)));
                     let (list, n, arr, an) = (rd::<usize>(b + 8), rd::<usize>(b + 0x10), rd::<usize>(rsp + 0x28), rd::<usize>(rsp + 0x30));
                     if !ok_ptr(list) || !ok_ptr(arr) || n > 8 || an > 8 { t.tpadd.clear(); return; }
                     for i in std::mem::take(&mut t.tpadd) {
@@ -302,15 +309,12 @@ extern "C" fn ssp_det_enter(slot: usize, regs: usize) -> usize {
                 return;
             }
             // 큰 플랜 처리(핸들러 rcx …) — 진입 때 큰 플랜 태그(핸들러 +H_BIGPLAN)
-            0xfa8780 => { let h = r(0x18); a4 = if ok_ptr(h) { rd::<usize>(h + H_BIGPLAN) } else { usize::MAX }; }
+            0xf9c2e0 => { let h = r(0x18); a4 = if ok_ptr(h) { rd::<usize>(h + H_BIGPLAN) } else { usize::MAX }; }
             // 끝내기 주입 중: 가장 가까운 구조물(표 rcx, x rdx, y r8) — 내 실제 좌표로 부르면 목적지로
-            0x1071870 | 0x1086140 | 0x1086f90 | 0x10784f0 => {
-                let inj = T.try_with(|t| t.try_borrow().map_or([0; 7], |t| t.inj)).unwrap_or([0; 7]);
-                if inj[0] == 0 { skip = rva != 0x10784f0; } // 주입 중이 아니면 이 셋은 기록할 게 없다(입구만 지나감)
-                else if rva == 0x1071870 && r(0x10) == inj[2] && r(0x8) == inj[3] { w(0x10, inj[4]); w(0x8, inj[5]); }
-                // 도착틱 — 내 실제 좌표로 부르면 목적지에서 재고 복귀 때 채널 틱을 더한다.
-                // 0.8.0 꼴 = (표A rcx, 표B rdx, 개체 r8, x r9, y [입구 rsp+0x28], 표적 [rsp+0x30]) — 0.8.0b 는 (표 rcx, 개체 rdx, x r8, y r9, 표적 [rsp+0x28])
-                else if rva == 0x1086140 && r(0) == inj[2] && rd::<usize>(rsp + 0x28) == inj[3] { w(0, inj[4]); *((rsp + 0x28) as *mut usize) = inj[5]; a4 = MARK; }
+            0x1291450 | 0x12b2cf0 | 0x129b970 => {
+                let inj = mid_inj();
+                if inj[0] == 0 { skip = rva != 0x129b970; } // 주입 중이 아니면 앞의 둘은 기록할 게 없다(입구만 지나감)
+                else if rva == 0x1291450 && r(0x10) == inj[2] && r(0x8) == inj[3] { w(0x10, inj[4]); w(0x8, inj[5]); }
             }
             _ => {}
         }
@@ -350,18 +354,18 @@ unsafe fn record(f: Fr, rax: usize, _rdx: usize, r0: usize) {
     let b = (rax & 0xff) != 0;
     let set_ret = |v: usize| *((r0 - 8) as *mut usize) = v;
     let (i, hit, v): (Option<usize>, bool, [i64; 4]) = match RVAS[f.slot] {
-        0xfbd7f0 => (pidx(f.a[1]), rax == 3, [rax as i64, 0, 0, 0]),
-        0xf79e40 => { let c = f.a[3]; let (hp, mx): (usize, usize) = if ok_ptr(c) { (rd(c + 0x6f0), rd(c + 0x6a8)) } else { (0, 1) }; (pidx(f.a[1]), hp > 0 && rax >= hp, [rax as i64, hp as i64, mx as i64, 0]) }
-        0x1052070 => (eidx(f.a[2]), !b, [b as i64, eidx(f.a[3]).map_or(-1, |x| x as i64), 0, 0]),
-        0x121f070 => { let s = f.a[0]; let (tag, id) = if ok_ptr(s) { (rd::<usize>(s) as u32, rd::<usize>(s + 8)) } else { (0, 0) }; (pidx(f.a[3]), tag == 1, [tag as i64, id as i64, 0, 0]) }
+        0xfafde0 => (pidx(f.a[1]), rax == 3, [rax as i64, 0, 0, 0]),
+        0x1216b00 => { let c = f.a[3]; let (hp, mx): (usize, usize) = if ok_ptr(c) { (rd(c + 0x10), rd(c + 0x218)) } else { (0, 1) }; (pidx(f.a[1]), hp > 0 && rax >= hp, [rax as i64, hp as i64, mx as i64, 0]) }
+        0x111da00 => (eidx(f.a[2]), !b, [b as i64, eidx(f.a[3]).map_or(-1, |x| x as i64), 0, 0]),
+        0x11a2860 => { let s = f.a[0]; let (tag, id) = if ok_ptr(s) { (rd::<usize>(s) as u32, rd::<usize>(s + 8)) } else { (0, 0) }; (pidx(f.a[3]), tag == 1, [tag as i64, id as i64, 0, 0]) }
         r if is_cast(r) => { if let Some(i) = eidx(f.a[0]) { cast_done(f, r, i); } (None, false, [0; 4]) }
         // 12-09 내 도착틱 — 합류 이득 안의 「나」 호출만. 걸어서 horizon 밖(원래면 −1)이고 텔레포트 후보면 반환값을 채널 틱으로 바꿔
         // 게임이 「아군만 vs 나 포함(채널 뒤 도착)」 시뮬을 돌리게 한다(RE 2026-12-09_합류이득-시뮬결과-도착틱바꿔치기). horizon 안이면 손대지 않는다.
-        0x104e7c0 => {
+        0x111a320 => {
             if f.ret == GAME_BASE.load(Relaxed) + RET_MYARR {
                 let _ = T.try_with(|t| { if let Ok(mut t) = t.try_borrow_mut() {
                     t.myarr = rax;
-                    if let Some(p) = FRAMES.with(|frames| frames.borrow().last().copied()) { if RVAS[p.slot] == 0x1051290 { if let Some(i) = pidx(p.a[3]) {
+                    if let Some(p) = FRAMES.with(|frames| frames.borrow().last().copied()) { if RVAS[p.slot] == 0x111cc90 { if let Some(i) = pidx(p.a[3]) {
                         let hz = (p.a[7] as u32 as usize).saturating_mul(TPS); let ch = t.arr[0][i & 15];
                         if ch > 0 && ch <= hz && rax > hz { set_ret(ch); t.subbed = i + 1; }
                     } } }
@@ -370,12 +374,12 @@ unsafe fn record(f: Fr, rax: usize, _rdx: usize, r0: usize) {
             (None, false, [0; 4])
         }
         // 12-10 「벗어나기 전에 죽나」 복귀 — 진입에서 표시한 텔포 선수면 참으로(원본은 이미 돌아 캐시엔 진짜 값)
-        0x10486f0 => {
+        0x11144c0 => {
             if f.a[4] == MARK_PRED { if let Some(i) = eidx(f.a[3]) { set_ret(1); let _ = T.try_with(|t| { if let Ok(mut t) = t.try_borrow_mut() { if !t.tpadd.contains(&i) { t.tpadd.push(i); } } }); } }
             (None, false, [0; 4])
         }
         // 합류 이득 복귀 — v = [sret[0](−1 = 평가 포기), 내 도착틱, horizon 틱, 교전 대상 적 번호]
-        0x1051290 => {
+        0x111cc90 => {
             let _ = T.try_with(|t| { if let Ok(mut t) = t.try_borrow_mut() { t.tpadd.clear(); } });
             let s = f.a[0]; let sok = ok_ptr(s);
             let (sub, sret, arr) = T.with(|t| { let mut t = t.borrow_mut(); (std::mem::take(&mut t.subbed), t.sret, t.myarr) });
@@ -396,20 +400,15 @@ unsafe fn record(f: Fr, rax: usize, _rdx: usize, r0: usize) {
             }
         }
         // 끝내기 주입: 참가자 술어(.., *a2 = 후보) — 주입 중이고 후보가 나면 참
-        // 0.8.0: 술어 = 0x1086f90(구 0x1193cd0 과 입구·거리² 게이트 같음 · 유일 콜러 0x10f3760 == 구 0x11a5df0 명령 동일). ⚠aidiff 짝 0xfb4800 은 다른 함수
-        0x1086f90 => {
+        0x12b2cf0 => {
             let inj = T.with(|t| t.borrow().inj);
-            if inj[0] != 0 && ok_ptr(f.a[1]) { let me = inj[1]; let c = rd::<usize>(f.a[1]); if c == me || (me != 0 && c == rd::<usize>(me + 0x640)) { set_ret(1); } }
-            (None, false, [0; 4])
-        }
-        0x1086140 => {
-            if f.a[4] == MARK && rax < 0x3FFF_FFFF_FFFF_FFFF { let c = T.with(|t| t.borrow().inj[6]); set_ret(rax.saturating_add(c).min(0x3FFF_FFFF_FFFF_FFFE)); }
+            if inj[0] != 0 && ok_ptr(f.a[1]) { let me = inj[1]; let c = rd::<usize>(f.a[1]); if c == me || (me != 0 && c == rd::<usize>(me + 0x30)) { set_ret(1); } }
             (None, false, [0; 4])
         }
         // 넥서스 마무리 시뮬(out rcx, V rdx, 관점 개체 r8, ctx r9, flag [rsp+0x28]) 복귀
-        0x10784f0 => { fin_inject(f, &ptrs, &ents); (None, false, [0; 4]) }
+        0x129b970 => { fin_inject(f, &ptrs, &ents); (None, false, [0; 4]) }
         // 큰 플랜 전환 — v = [옛 태그, 새 태그]
-        0xfa8780 => {
+        0xf9c2e0 => {
             let h = f.a[0]; let old = f.a[4];
             let new: usize = if ok_ptr(h) { rd(h + H_BIGPLAN) } else { usize::MAX };
             if old == new || old == usize::MAX || new == usize::MAX { (None, false, [0; 4]) } else { (pidx(f.a[3]), true, [old as i64, new as i64, 0, 0]) }
@@ -433,11 +432,13 @@ unsafe fn fin_inject(f: Fr, ptrs: &[usize; 16], ents: &[usize; 16]) {
     let Some(i) = (0..16).find(|&i| { let (e, p) = (ents[i], ptrs[i]); fin[i] > 0 && ok_ptr(e) && ok_ptr(p) && read_word(p + PLAYER_TEAM) == Some(team) }) else { return };
     let cont = CONT[f.slot].load(Relaxed); if cont == 0 { return; }
     let me = ents[i];
-    T.with(|t| { let mut t = t.borrow_mut(); t.fin_last[team] = t.tick + 1; t.inj = [1, me, rd::<usize>(me + 0x6e0), rd::<usize>(me + 0x6e8), fx[i], fy[i], fin[i]]; });
+    T.with(|t| { let mut t = t.borrow_mut(); t.fin_last[team] = t.tick + 1; t.inj = [1, me, rd::<usize>(me), rd::<usize>(me + 8), fx[i], fy[i], fin[i]]; });
     let g: extern "C" fn(*mut u64, usize, usize, usize, usize) -> usize = std::mem::transmute(cont);
     let rd_out = |o: &[u64; 16]| -> [i64; 2] { if o[0] as u32 == 1 && (o[3] & 0xff) != 0 && o[1] < 0x3FFF_FFFF_FFFF_FFFF { [o[1] as i64, o[2].min(0x3FFF_FFFF_FFFF_FFFF) as i64] } else { [-1, -1] } };
     let mut w = [0u64; 16];
+    mid::GATE.fetch_add(1, Relaxed);
     g(w.as_mut_ptr(), f.a[1], ent, f.a[3], 0);
+    mid::GATE.fetch_sub(1, Relaxed);
     T.with(|t| t.borrow_mut().inj[0] = 0);
     let wv = rd_out(&w);
     // 나 없이 = 게임이 방금 flag 0 으로 돌린 결과면 그대로, 아니면 한 번 더
@@ -451,23 +452,23 @@ unsafe fn fin_inject(f: Fr, ptrs: &[usize; 16], ents: &[usize; 16]) {
 pub struct Cast { pub t: usize, pub i: usize, pub k: usize, pub ct: u32, pub kind: u32, pub a: u64, pub b: u64, pub fire: usize, pub shape: [u64; 4], pub margin: u8, pub form: u8, pub got_shape: bool, pub range: u64 }
 unsafe fn cast_done(f: Fr, rva: usize, i: usize) {
     let e = f.a[0];
-    let k = match rva { 0x1f4ad50 => 1, 0x1f3ba80 => 2, _ => 3 };
+    let k = match rva { 0x1e1c510 => 1, 0x1e09d30 => 2, _ => 3 };
     let (s0, q0) = (f.a[4], f.a[5]);
-    let s1: usize = rd(e + 0xd0); let el: usize = rd(e + 0xd8); let q1: usize = rd(e + 0x310);
+    let s1: usize = rd(e + 0x380); let el: usize = rd(e + 0x388); let q1: usize = rd(e + 0x180);
     let norm = s0 <= 2 && (4..=6).contains(&s1) && el == 0;
     let inst = q1 == q0.wrapping_add(1);
     if !norm && !inst { return; }
-    let slot = e + 0x500 + k * 0x38;
+    let slot = e + 0x580 + k * 0x40; // 0.8.1 칸 보폭 0x40(칸 안 위치 그대로)
     let ct: u32 = rd(slot + 0x30);
     let (kind, a, b, fire) = if norm {
-        let den: usize = rd::<usize>(e + 0xe0).max(1); let st: usize = rd(slot + 0x20);
-        (rd::<u32>(e + 0xe8), rd::<u64>(e + 0xf0), rd::<u64>(e + 0xf8), st * 100 / den)
+        let den: usize = rd::<usize>(e + 0x390).max(1); let st: usize = rd(slot + 0x20);
+        (rd::<u32>(e + 0x398), rd::<u64>(e + 0x3a0), rd::<u64>(e + 0x3a8), st * 100 / den)
     } else {
-        let q = rd::<usize>(e + 0x308); if !ok_ptr(q) { return; }
+        let q = rd::<usize>(e + 0x178); if !ok_ptr(q) { return; }
         let it = q + (q1 - 1) * 0x38;
         (rd::<u32>(it + 0x20), rd::<u64>(it + 0x28), rd::<u64>(it + 0x30), rd::<usize>(it + 0x10))
     };
-    let lv: u64 = rd::<u64>(e + 0x648).max(1); let range = rd::<u64>(slot + 0x10).wrapping_add(rd::<u64>(slot + 0x18).wrapping_mul(lv - 1)).wrapping_add(rd::<u64>(e + 0x4a8));
+    let lv: u64 = rd::<u64>(e + 0xb0).max(1); let range = rd::<u64>(slot + 0x10).wrapping_add(rd::<u64>(slot + 0x18).wrapping_mul(lv - 1)).wrapping_add(rd::<u64>(e + 0x320));
     let mut c = Cast { t: tick(), i, k, ct, kind, a, b, fire, range, ..Default::default() };
     // 모양 명세 getter: 효과 vtable +0x318 (rcx = out 0x28B, rdx = 효과 객체 = Arc + 정렬 머리 + 0x10) — 계산기 1,600판에서 문제 없음
     let arc: usize = rd(slot); let vt: usize = rd(slot + 8);
@@ -530,11 +531,14 @@ unsafe fn det_install(base: usize, slot: usize, rva: usize) -> Result<usize, Str
     FlushInstructionCache(usize::MAX, at, n);
     Ok(n)
 }
-/// 0.8.0 World tick dispatch slots. Scope the calls without altering either
+/// 0.8.1 World tick dispatch slots (vtable +0x1c8 of the nine World vtables; the first row is the real match World). Scope the calls without altering either
 /// original function entry, which other mods can detour independently.
-const WORLD_VTABLE_SLOTS: [[usize; 2]; 2] = [
-    [0x48ecda8, 0x4955610],
-    [0x48ed100, 0x49552b8],
+/// Last row: the "all players think" step that the match controller calls outside the World tick.
+const WORLD_VTABLE_SLOTS: [&[usize]; 4] = [
+    &[0x4b11708, 0x4b2d3c0, 0x4b845c0],
+    &[0x4b113a8, 0x4b2d060, 0x4b84260],
+    &[0x4b10fe8, 0x4b2cd00, 0x4b83f00],
+    &[0x4b1c0c8, 0x4b42988],
 ];
 
 unsafe fn alloc_world_tick_stub(slot: usize) -> Option<usize> {
@@ -571,7 +575,7 @@ unsafe fn install_world_ticks(base: usize) -> Vec<String> {
             continue;
         };
         CONT[slot].store(original, Relaxed);
-        for rva in slots {
+        for &rva in *slots {
             let at = base + rva;
             let mut old = 0;
             if read_word(at) != Some(original) || VirtualProtect(at, size_of::<usize>(), 0x04, &mut old) == 0 {
@@ -626,6 +630,18 @@ fn native_world_tick_scopes_hooks_and_restores_the_prior_world() {
     });
     with_world(second, || assert_eq!(TPSUB[0].load(Relaxed), 88));
     assert_eq!(current_world(), second);
+
+    // The AI step takes the World in its second argument.
+    extern "win64" fn fake_think(_: usize, world: usize, a: usize, b: usize) -> usize {
+        if current_world() == world { TPSUB[1].store(a, Relaxed); b } else { usize::MAX }
+    }
+    CONT[AI_STEP].store(fake_think as *const () as usize, Relaxed);
+    let think_stub = unsafe { alloc_world_tick_stub(AI_STEP).unwrap() };
+    let think: extern "win64" fn(usize, usize, usize, usize) -> usize = unsafe { std::mem::transmute(think_stub) };
+    assert_eq!(think(first, second, 31, 17), 17);
+    with_world(second, || assert_eq!(TPSUB[1].load(Relaxed), 31));
+    CONT[AI_STEP].store(0, Relaxed);
+    unsafe { VirtualFree(think_stub, 0, 0x8000); }
     assert_eq!(tick(untracked, context.as_ptr() as usize, 0, 0), usize::MAX);
     assert_eq!(current_world(), 0);
 
@@ -636,12 +652,13 @@ fn native_world_tick_scopes_hooks_and_restores_the_prior_world() {
 }
 
 // ── 12-10 「텔포 오는 아군이 있으면 교전 판정을 짐으로 내리지 않는다」(RE 2026-12-10_교전판정-합류자모으기-evaluate_fight) ──
-// evaluate_fight(0x10ace70)는 이김·박빙이어도 「후퇴 아닌 적 ≥ 2 ∧ 6×TPS 안 합류 아군 없음」이면 짐(→ 후퇴)으로 내린다. 합류 아군을 찾았을 때 게임이 하는 일 =
-// `mov ecx, ebx`(판정 유지). 「합류 아군 없음」 갈래 두 곳을 스텁으로 돌려, 우리 팀에 착지점이 내 근처인 채널 중 아군이 있으면 찾았을 때와 똑같이 판정을 유지한다.
-//   주 갈래: 0x10ad523 `jz 0x10ad6cf`(0F 84 A6 01 00 00) → 스텁 · 0x10ad6cf = `mov cl,1`(짐) · 합류 = 0x10ad546 `mov ecx,ebx` · 둘 다 0x10ad6d1 로. 나 = [rbp+0x210]
-//   재평가 갈래(0x11df1b0): 0x11df374 `mov byte [rsp+0xC0],1`(C6 84 24 C0 00 00 00 01) → jmp 스텁 · 돌아갈 곳 0x11df37c · 나 = [rsp+0x130]
-const KEEP_MAIN: (usize, [u8; 6], usize, usize) = (0x10ad523, [0x0f, 0x84, 0xa6, 0x01, 0x00, 0x00], 0x10ad6d1, 0x10ad529);
-const KEEP_ALT: (usize, [u8; 8], usize) = (0x11df374, [0xc6, 0x84, 0x24, 0xc0, 0x00, 0x00, 0x00, 0x01], 0x11df37c);
+// evaluate_fight(0x11c7990)는 이김·박빙이어도 「후퇴 아닌 적 ≥ 2 ∧ 6×TPS 안 합류 아군 없음」이면 짐(→ 후퇴)으로 내린다. 합류 아군을 찾았을 때 게임이 하는 일 =
+// `mov ecx, r15d`(판정 유지). 「합류 아군 없음」 갈래 두 곳을 스텁으로 돌려, 우리 팀에 착지점이 내 근처인 채널 중 아군이 있으면 찾았을 때와 똑같이 판정을 유지한다.
+//   주 갈래: 0x11c8000 `test r8,r8; je +0x67; mov r10,r9`(4D 85 C0 74 67 4D 89 CA · 0.8.1 은 짧은 점프라 반복문 머리 8바이트를 통째로 옮긴다) → jmp 스텁.
+//     r8=0(합류 아군 없음) → 물어보고 짐 `mov cl,1` / 유지 `mov ecx,r15d` 뒤 0x11c806e · r8≠0 → `mov r10,r9` 뒤 0x11c8008. 0x11c8000 으로 되돌아오는 점프 둘은 시작점이라 안전. 나 = [rbp+0x1f8]
+//   재평가 갈래(0x10b3d60): 0x10b3f21 `mov byte [rsp+0xC0],1`(C6 84 24 C0 00 00 00 01) → jmp 스텁 · 돌아갈 곳 0x10b3f29 · 나 = [rsp+0x130]
+const KEEP_MAIN: (usize, [u8; 8], usize, usize) = (0x11c8000, [0x4d, 0x85, 0xc0, 0x74, 0x67, 0x4d, 0x89, 0xca], 0x11c806e, 0x11c8008);
+const KEEP_ALT: (usize, [u8; 8], usize) = (0x10b3f21, [0xc6, 0x84, 0x24, 0xc0, 0x00, 0x00, 0x00, 0x01], 0x10b3f29);
 /// 스텁이 부른다(나 = 판정하는 챔피언 개체) — 1 = 판정 유지
 extern "C" fn tp_keep_fight(me: usize) -> u8 {
     std::panic::catch_unwind(|| unsafe {
@@ -650,7 +667,7 @@ extern "C" fn tp_keep_fight(me: usize) -> u8 {
             let Some(i) = (0..16).find(|&i| t.ents[i] == me) else { return 0 };
             let team = |k: usize| { let p = t.ptrs[k]; if ok_ptr(p) { read_word(p + PLAYER_TEAM) } else { None } };
             let Some(my) = team(i) else { return 0 };
-            let (mx, my_y) = (rd::<i64>(me + 0x6e0), rd::<i64>(me + 0x6e8));
+            let (mx, my_y) = (rd::<i64>(me), rd::<i64>(me + 8));
             let r = (cf.tp_keep_fight_cells * 12000.0) as i64;
             let Some(j) = (0..16).find(|&j| j != i && t.arr[4][j] > 0 && t.arr[4][j] <= 6 * TPS && team(j) == Some(my)
                 && { let (lx, ly) = (t.arr[5][j] as i64, t.arr[6][j] as i64); (lx - mx).pow(2) + (ly - my_y).pow(2) <= r * r }) else { return 0 };
@@ -683,11 +700,13 @@ unsafe fn keep_install(base: usize) -> Vec<String> {
     extern "system" { fn VirtualProtect(a: usize, n: usize, p: u32, o: *mut u32) -> i32; fn FlushInstructionCache(h: usize, a: usize, n: usize) -> i32; }
     let mut out = vec![];
     let mem = alloc_near(base); if mem == 0 { return vec!["교전 유지 패치: 가까운 메모리 없음".into()]; }
-    // 주 갈래 스텁: 짐 = `mov cl,1`, 유지 = `mov ecx,ebx` — 둘 다 0x10ad6d1 로
+    // 주 갈래 스텁: 합류 아군 후보가 남았으면 원래 길로 · 없으면 짐 = `mov cl,1`, 유지 = `mov ecx,r15d` — 둘 다 0x11c806e 로
     let (at, orig, back, next) = KEEP_MAIN;
-    let mut s1 = keep_stub(&[0x48, 0x8b, 0x8d, 0x10, 0x02, 0, 0], &[0xb1, 0x01], base + back);
-    s1.extend_from_slice(&[0x89, 0xd9, 0xff, 0x25, 0, 0, 0, 0]); s1.extend_from_slice(&(base + back).to_le_bytes());
-    // 재평가 갈래 스텁: 짐 = `mov byte [rsp+0xC0],1`, 유지 = 그대로 — 0x11df37c 로 · 나 = [rsp+0x130+0x38+0x88]
+    let mut s1: Vec<u8> = vec![0x4d, 0x85, 0xc0, 0x74, 17, 0x4d, 0x89, 0xca, 0xff, 0x25, 0, 0, 0, 0]; // test r8,r8 ; je +17 ; mov r10,r9 ; jmp [rip]
+    s1.extend_from_slice(&(base + next).to_le_bytes());
+    s1.extend_from_slice(&keep_stub(&[0x48, 0x8b, 0x8d, 0xf8, 0x01, 0, 0], &[0xb1, 0x01], base + back));
+    s1.extend_from_slice(&[0x44, 0x89, 0xf9, 0xff, 0x25, 0, 0, 0, 0]); s1.extend_from_slice(&(base + back).to_le_bytes());
+    // 재평가 갈래 스텁: 짐 = `mov byte [rsp+0xC0],1`, 유지 = 그대로 — 0x10b3f29 로 · 나 = [rsp+0x130+0x38+0x88]
     let (at2, orig2, back2) = KEEP_ALT;
     let mut s2 = keep_stub(&[0x48, 0x8b, 0x8c, 0x24, 0xf0, 0x01, 0, 0], &[0xc6, 0x84, 0x24, 0xc0, 0, 0, 0, 0x01], base + back2);
     s2.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]); s2.extend_from_slice(&(base + back2).to_le_bytes());
@@ -701,7 +720,7 @@ unsafe fn keep_install(base: usize) -> Vec<String> {
         std::ptr::copy_nonoverlapping(new.as_ptr(), a as *mut u8, new.len()); VirtualProtect(a, new.len(), old, &mut old); FlushInstructionCache(usize::MAX, a, new.len());
         out.push(format!("교전 유지 패치 {name} game+0x{:x} 설치", a - base));
     };
-    let r1 = (mem as i64 - (base + next) as i64) as i32; let mut p1 = vec![0x0f, 0x84]; p1.extend_from_slice(&r1.to_le_bytes());
+    let r1 = (mem as i64 - (base + at + 5) as i64) as i32; let mut p1 = vec![0xe9]; p1.extend_from_slice(&r1.to_le_bytes()); p1.extend_from_slice(&[0x90, 0x90, 0x90]);
     let r2 = ((mem + o2) as i64 - (base + at2 + 5) as i64) as i32; let mut p2 = vec![0xe9]; p2.extend_from_slice(&r2.to_le_bytes()); p2.extend_from_slice(&[0x90, 0x90, 0x90]);
     if ((mem as i64) - (base as i64)).abs() < 0x7000_0000 { put(base + at, &orig, p1, "주"); put(base + at2, &orig2, p2, "재평가"); } else { out.push("교전 유지 패치: 메모리가 2GB 밖".into()); }
     out
@@ -713,6 +732,7 @@ pub fn install() -> Vec<String> {
     let base = unsafe { GetModuleHandleW(std::ptr::null()) };
     GAME_BASE.store(base, Relaxed);
     let mut v: Vec<String> = RVAS[..WORLD_TICK].iter().enumerate().map(|(i, r)| match unsafe { det_install(base, i, *r) } { Ok(n) => format!("훅 game+0x{r:x} 설치(입구 {n}B)"), Err(e) => format!("훅 game+0x{r:x} 실패: {e}") }).collect();
+    v.push(match unsafe { mid::install(base) } { Ok(()) => "끝내기 도착틱 자리 3곳 설치".into(), Err(e) => format!("끝내기 도착틱 자리 실패: {e}") });
     v.extend(unsafe { install_world_ticks(base) });
     // 12-10 릴리스: 교전 판정 패치는 설정이 켜졌을 때만 게임 코드에 쓴다(기본 꺼짐 — 꺼진 기능 때문에 게임 바이트를 바꾸지 않게)
     if crate::spcfg::c().tp_keep_fight { v.extend(unsafe { keep_install(base) }); }

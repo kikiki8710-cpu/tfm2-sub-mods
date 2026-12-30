@@ -58,6 +58,11 @@ static APPLIED: Mutex<Option<HashMap<&'static str, (bool, Mode)>>> = Mutex::new(
 /// (섹션, 모드) → 컬럼 폭(ui px)
 static LAYOUT: Mutex<Option<HashMap<(&'static str, Mode), f32>>> = Mutex::new(None);
 static STATS: Mutex<Option<HashMap<(Mode, usize), Vec<i64>>>> = Mutex::new(None);
+/// ★0.8.1 새 칸 「판매 의사」. 게임이 직접 켜고 끈다(머리칸 = 관심·전체 탭의 선수 목록만, 줄은 따로 · 코치 목록·방출 탭은 끔).
+///   → 다른 칸처럼 무조건 되켜면 코치 목록에 빈 칸이 생긴다. **켜져 있던 것만 숨기고, 숨긴 것만 되켠다**(0.8.0 엔 노드가 없어 아무 일도 안 함).
+const SALE_COL: &str = "sale_will";
+/// 우리가 숨긴 `sale_will` 의 부모 경로(머리칸·줄).
+static SALE_HIDDEN: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
 static LAST_ROWS: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 #[link(name = "kernel32")]
@@ -141,6 +146,17 @@ fn toggle_src() -> String {
 fn set_cols(ctx: &mut StableClient<'_>, base: &str, cols: &[&str], visible: bool) {
     for c in cols { let p = format!("{}.{}", base, c); if ctx.ui_exists(&p) { ctx.ui_set_visible(&p, visible); } }
 }
+fn sale_hide(ctx: &mut StableClient<'_>, base: &str) {
+    let p = format!("{}.{}", base, SALE_COL);
+    if ctx.ui_visible(&p) != Some(true) { return; }
+    ctx.ui_set_visible(&p, false);
+    if SALE_HIDDEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(base.to_string()) { log(&format!("판매 의사 숨김 {}", base)); }
+}
+/// `back` = 되켤지(선수 → 코치 목록으로 바뀐 때는 게임이 끈 상태 그대로 두고 기억만 지운다).
+fn sale_restore(ctx: &mut StableClient<'_>, base: &str, back: bool) {
+    let had = SALE_HIDDEN.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map_or(false, |h| h.remove(base));
+    if had && back { let p = format!("{}.{}", base, SALE_COL); if ctx.ui_exists(&p) { ctx.ui_set_visible(&p, true); } }
+}
 fn remove_ours(ctx: &mut StableClient<'_>, header: &str, contents: &str, rows: &[String]) {
     let h = format!("{}.{}", header, HDR_ID); if ctx.ui_exists(&h) { ctx.ui_remove_node(&h); }
     for r in rows { let p = format!("{}.{}.{}", contents, r, VAL_ID); if ctx.ui_exists(&p) { ctx.ui_remove_node(&p); } }
@@ -166,6 +182,7 @@ impl StableExtension for Ext {
                 log(&format!("토글 스폰 {} tabs={:?}", ok, ctx.ui_node_rect(&tabs)));
                 // 서브트리가 새로 만들어졌으니 섹션별 적용 상태도 무효(게임 컬럼이 다시 보이고 우리 헤더는 없다)
                 *APPLIED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *SALE_HIDDEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 // ★클릭 핸들러는 경로 키로 영구 등록된다 — 노드가 재생성돼도 살아 있으므로 프로세스당 1회만(2회 등록 = 2회 발화 = 토글 상쇄, 0.6.0 실측)
                 if ok && !CLICK_REGISTERED.swap(true, Ordering::Relaxed) { ctx.ui_register_click(&btn, "", |_c| { let v = !SHOW.load(Ordering::Relaxed); SHOW.store(v, Ordering::Relaxed); save_show(v); log(&format!("토글 클릭 → show={}", v)); }); }
             }
@@ -194,6 +211,8 @@ impl StableExtension for Ext {
                     // 이전 상태 원복
                     set_cols(ctx, &header, hide_of(tab, pm), true);
                     for r in &rows { set_cols(ctx, &format!("{}.{}", contents, r), hide_of(tab, pm), true); }
+                    sale_restore(ctx, &header, pm == mode);
+                    for r in &rows { sale_restore(ctx, &format!("{}.{}", contents, r), pm == mode); }
                 }
                 remove_ours(ctx, &header, &contents, &rows);
                 if eff_show {
@@ -204,6 +223,8 @@ impl StableExtension for Ext {
                 log(&format!("[{}] 전환 show={} mode={:?}", tab.section, eff_show, mode));
             }
             if !eff_show { return; }
+            // 폭 실측(아래 프로브)보다 먼저 — 남아 있으면 능력치 칸이 그만큼 밀리고 좁아진다. 게임이 다시 켤 수 있어 매번 본다.
+            sale_hide(ctx, &header);
             // 레이아웃(섹션·모드별 1회): 프로브 헤더(60px×N) 스폰 → 실측으로 배율·남은 폭 계산 → 컬럼 폭 확정
             let hdr = format!("{}.{}", header, HDR_ID);
             let n = keys_of(mode).len() as f32;
@@ -233,6 +254,7 @@ impl StableExtension for Ext {
                 if m != mode { continue; }
                 let row = format!("{}.{}", contents, r);
                 let vals = format!("{}.{}", row, VAL_ID);
+                sale_hide(ctx, &row);
                 if ctx.ui_exists(&vals) { continue; }
                 set_cols(ctx, &row, hide, false);
                 let Some(v) = stats(ctx, m, id) else { log(&format!("{:?} {} stat 읽기 실패", m, id)); continue };
@@ -247,11 +269,12 @@ fn deactivate() {
         *APPLIED.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *LAYOUT.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *STATS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *SALE_HIDDEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *LAST_ROWS.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 fn init(host: &StableHost) -> StableMod {
-    host.log(LogLevel::Info, "recruitment_view_plus (stable 0.6.0)");
+    host.log(LogLevel::Info, "recruitment_view_plus (stable 0.6.1)");
     SHOW.store(load_show(), Ordering::Relaxed);
     let v = host.game_version();
     log(&format!("INIT game {}.{}.{} host_abi={} show={}", v.major, v.minor, v.patch, host.abi_level(), SHOW.load(Ordering::Relaxed)));
@@ -272,7 +295,7 @@ pub mod embedded {
     /// 통합판 init 에서 1회. `mod_dir` = 통합판 dll 폴더. 단독판 `init()` 과 같은 부수효과 뒤 (클라 확장, 서버 확장 없음).
     pub fn init(host: &StableHost, mod_dir: &str) -> (Box<dyn StableExtension>, Option<Box<dyn mod_api_stable::StableServerExtension>>) {
         let _ = DIR.set(mod_dir.to_string());
-        host.log(LogLevel::Info, "recruitment_view_plus (stable 0.6.0 · daram2_view_plus module)");
+        host.log(LogLevel::Info, "recruitment_view_plus (stable 0.6.1 · daram2_view_plus module)");
         SHOW.store(load_show(), Ordering::Relaxed);
         let v = host.game_version();
         log(&format!("INIT game {}.{}.{} host_abi={} show={} (embedded)", v.major, v.minor, v.patch, host.abi_level(), SHOW.load(Ordering::Relaxed)));

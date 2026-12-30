@@ -1,4 +1,4 @@
-//! tfm2_inhibitor v0.1.0 — 롤식 억제기(게임 0.8.0b · stable 껍데기 + exe RE 네이티브 훅).
+//! tfm2_inhibitor v0.3.2 — 롤식 억제기(게임 0.8.1 · stable 껍데기 + exe RE 네이티브 훅).
 //! 라인마다 2차 포탑 뒤에 공격하지 않는 억제기를 세운다. 억제기가 깨지면 그 라인 상대 미니언이 강화되고,
 //! 일정 시간 뒤 억제기가 다시 생긴다. 쌍둥이 포탑은 억제기가 하나라도 깨져 있어야, 넥서스는 쌍둥이 둘이 깨지면 공격 가능.
 //! 설계·RE 원문 = F:\claude\tfm2\mods_report\tfm2_inhibitor\ (RVA 근거 = RE\2026-11-26_*.md).
@@ -25,7 +25,7 @@ mod log_dir;
 use game::*;
 
 pub const MOD_ID: &str = "tfm2_inhibitor";
-pub const VERSION: &str = "0.3.1";
+pub const VERSION: &str = "0.3.2";
 /// 진단 로그(설치 결과·경기별 생성/재생성·주기 카운터). ⚠배포 전 /deploy 디버그 OFF 점검 대상.
 /// v0.1.6~(릴리스) = false. 시험할 때만 true 로 다시 빌드 (cfg perf_log 도 이 로그로 나오므로 false 면 출력 없음).
 pub const LOG_ENABLED: bool = false;
@@ -338,7 +338,7 @@ fn setup() {
         ai::install(c);
         // v0.2.0 부활 타이머: 바닐라 미니맵 렌더 덩어리 진입 훅(뷰 스레드 · 읽기만) — 진입 16B = push×8 + sub rsp,0xC58
         if c.respawn_timer {
-            install_one("MINIMAP", timer::RVA_MINIMAP, &[0x48, 0x81, 0xec, 0x48], timer::minimap_detour as *const () as usize, &timer::NEXT);
+            install_one("MINIMAP", timer::RVA_MINIMAP, &timer::PRO_MINIMAP[12..16].try_into().unwrap(), timer::minimap_detour as *const () as usize, &timer::NEXT);
         } else {
             status::hook("MINIMAP", timer::RVA_MINIMAP, 0, "OFF (respawn_timer = 0)".into());
         }

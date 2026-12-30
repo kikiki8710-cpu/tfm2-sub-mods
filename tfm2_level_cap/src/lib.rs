@@ -109,8 +109,8 @@ static mut TABLE_LEN: u64 = 0;
 //   방법 ①을 0.5.4에 먼저 돌려 기지 정답 1건 재현 확인 후 0.5.5 적용 → 각 버전 유일 1건.
 //   ★0.5.5 = 원본 바이트 변경: 48 8b 90(rax 베이스) → **49 8b 96(r14 베이스)** — mov rdx,[r14+0xd10].
 //   가드검사(교체영역 site+1..+6 내부로 점프하는 분기) = 0건, 7B 치환 안전.
-const RVA_LEN_LOAD: usize = 0x1bce2ca;   // 0.5.6(구0.5.5=0x14d819a). 컨테이너델타(레벨업 0x14d7e10→0x15037c0·BYTE=SAME·함수내 +0x38a)·orig 498b96100d0000 실측 일치(r14 베이스·0xd10 불변). // 레벨업 함수 0x14d7e10 내 (구 0.5.4 0x14ece54 / 0.5.3 0x12c5b44 / 0.5.2 0x22d3fea)
-const ORIG_LEN_LOAD: [u8; 7] = [0x49, 0x8b, 0x96, 0x10, 0x0d, 0x00, 0x00]; // ★0.8.0b: mov rdx,[r14+0xd10] — 베이스 rax→r14(신 owner 0x1b68d60 내 유일 · `mov rdi,[r13+0x8e0]; mov rdx,[r14+0xd10]; cmp rdi,rdx; … mov rcx,[r14+0xd08]; mov rax,[r13+0x8d0]; sub rax,[rcx+rdi*8-8]` · RE 2026-12-02_0.8.0b-재핀판정) // ★0.6.0: mov rdx,[rax+0xd10] — 베이스 r14→rax 로 복귀(2026-09-16, 신 owner 0x151ebc0 내 유일: `mov rax,[r15+8]; mov r14,[r12+0xa60]; mov rdx,[rax+0xd10]; cmp r14,rdx`). ~~0.5.5~0.5.8: 49 8b 96 = [r14+0xd10]~~
+const RVA_LEN_LOAD: usize = 0x18b1eb1;   // 0.5.6(구0.5.5=0x14d819a). 컨테이너델타(레벨업 0x14d7e10→0x15037c0·BYTE=SAME·함수내 +0x38a)·orig 498b96100d0000 실측 일치(r14 베이스·0xd10 불변). // 레벨업 함수 0x14d7e10 내 (구 0.5.4 0x14ece54 / 0.5.3 0x12c5b44 / 0.5.2 0x22d3fea)
+const ORIG_LEN_LOAD: [u8; 7] = [0x48, 0x8b, 0x90, 0x10, 0x0d, 0x00, 0x00]; // ★0.8.1: mov rdx,[rax+0xd10] — 베이스 r14→rax(owner 0x18b1a40). // ★0.8.0b: mov rdx,[r14+0xd10] — 베이스 rax→r14(신 owner 0x1b68d60 내 유일 · `mov rdi,[r13+0x8e0]; mov rdx,[r14+0xd10]; cmp rdi,rdx; … mov rcx,[r14+0xd08]; mov rax,[r13+0x8d0]; sub rax,[rcx+rdi*8-8]` · RE 2026-12-02_0.8.0b-재핀판정) // ★0.6.0: mov rdx,[rax+0xd10] — 베이스 r14→rax 로 복귀(2026-09-16, 신 owner 0x151ebc0 내 유일: `mov rax,[r15+8]; mov r14,[r12+0xa60]; mov rdx,[rax+0xd10]; cmp r14,rdx`). ~~0.5.5~0.5.8: 49 8b 96 = [r14+0xd10]~~
 
 // UI 경험치 바 경로. 여기를 놓치면 레벨은 오르는데 경험치 막대가 깨진다(레벨 13+에서
 //   원본 11칸 테이블을 보고 len 가드에 걸림). 뒤따르는 `mov rax,[rax+0xd08]`가 같은
@@ -121,7 +121,7 @@ const ORIG_LEN_LOAD: [u8; 7] = [0x49, 0x8b, 0x96, 0x10, 0x0d, 0x00, 0x00]; // �
 //   방법 ② 0.5.4 기지 정답 재현 후 적용 → 각 버전 유일 1건. 원본 7B·rax=GameSetting·rcx=index 전부
 //   무변경, 뒤따르는 `mov rax,[rax+0xd08]` 까지 거리 0x912 도 0.5.4와 동일 = UI 스텁 무수정.
 //   가드검사 0건, 7B 치환 안전.
-const RVA_UI_CMP: usize = 0xd26f2b;      // 0.5.6(구0.5.5=0x95d8b9). 컨테이너 0x955680→0xb43ed0(본문변경·BYTE=DIFF)이라 owner내 유일검색으로 확정·orig 483b88100d0000 실측 일치(rax=GameSetting·0xd10 불변). // UI 함수 0x955680 내 (구 0.5.4 0xa99c29 / 0.5.3 0x95a359 / 0.5.2 0x80ae73)
+const RVA_UI_CMP: usize = 0x88a6fb;      // 0.5.6(구0.5.5=0x95d8b9). 컨테이너 0x955680→0xb43ed0(본문변경·BYTE=DIFF)이라 owner내 유일검색으로 확정·orig 483b88100d0000 실측 일치(rax=GameSetting·0xd10 불변). // UI 함수 0x955680 내 (구 0.5.4 0xa99c29 / 0.5.3 0x95a359 / 0.5.2 0x80ae73)
 const ORIG_UI_CMP: [u8; 7] = [0x48, 0x3b, 0x88, 0x10, 0x0d, 0x00, 0x00];   // cmp rcx,[rax+0xd10]
 
 // GameSetting 오프셋
@@ -305,12 +305,12 @@ fn patch_je_near(s: &mut Vec<u8>, at: usize) {
     s[at + 2..at + 6].copy_from_slice(&rel.to_le_bytes());
 }
 
-/// 레벨업 경로 트램폴린. **진입 시 r14 = GameSetting**
+/// 레벨업 경로 트램폴린. **진입 시 rax = GameSetting**(★0.8.1 · 0.8.0 은 r14)
 ///   (0.5.5 재핀 2026-08-12: ~~0.5.3·0.5.4 rax~~ → r14 회귀. 0.5.2도 r14였다).
 /// ★판정 기준 = **ptr이 이미 내 테이블인가**(len 비교가 아니라). len으로 판정하면 merge된
 ///   인스턴스(len은 같지만 ptr은 게임 것)를 그냥 지나쳐, 시뮬과 UI가 서로 다른 테이블을
 ///   보게 된다 — 2026-07-23 경험치 바 폭주 사고의 구조적 원인.
-/// ★r14는 GameSetting 베이스라 **파괴 금지**(rax·rcx는 사이트 이후 게임이 다시 로드하지만
+/// ★GameSetting 베이스(0.8.1 = rax)는 **파괴 금지** — 아래 괄호는 0.8.0 까지의 설명(rax·rcx는 사이트 이후 게임이 다시 로드하지만
 ///   ja 분기 경로에서의 라이브니스가 불확실하니 건드리지 않는다). 스크래치는
 ///   rdx(원본이 덮어쓰는 목적 레지스터)와 r11(push/pop 보존)뿐이다.
 ///   rdx는 마지막에 항상 우리 len으로 설정한다.
@@ -327,9 +327,10 @@ unsafe fn build_stub(stub: usize) {
     //   구 0.5.3/0.5.4(rax 베이스)는 48 8b 90 / 48 89 90 / 48 c7 80 이었다.
     // ★0.6.0: GameSetting 베이스 = rax (0.5.3/0.5.4 와 같은 인코딩). 0.5.5~0.5.8 은 r14(49 8b 96 / 49 89 96 / 49 c7 86)였다.
     // ★0.8.0b: GameSetting 베이스 = r14 로 다시 회귀(0.5.5~0.5.8 과 같은 인코딩). 0.6.0~0.7.4 는 rax(48 8b 90 / 48 89 90 / 48 c7 80).
-    const LD_R14: [u8; 3] = [0x49, 0x8b, 0x96];   // mov rdx,[r14+disp32]
-    const ST_R14: [u8; 3] = [0x49, 0x89, 0x96];   // mov [r14+disp32],rdx
-    const MI_R14: [u8; 3] = [0x49, 0xc7, 0x86];   // mov qword [r14+disp32],imm32
+    // ★0.8.1: GameSetting 베이스 = rax. 사이트 뒤에서 게임이 rax 를 계속 쓰므로(ptr 0xd08 읽기) 스텁은 rax 를 바꾸지 않는다(rdx 만 결과로 씀·r11 은 보존).
+    const LD_GS: [u8; 3] = [0x48, 0x8b, 0x90];   // mov rdx,[rax+disp32]
+    const ST_GS: [u8; 3] = [0x48, 0x89, 0x90];   // mov [rax+disp32],rdx
+    const MI_GS: [u8; 3] = [0x48, 0xc7, 0x80];   // mov qword [rax+disp32],imm32
 
     let mut s: Vec<u8> = Vec::new();
     s.extend_from_slice(&[0x41, 0x53]);                             // push r11
@@ -337,25 +338,25 @@ unsafe fn build_stub(stub: usize) {
     s.extend_from_slice(&[0x49, 0xbb]); s.extend_from_slice(&cal.to_le_bytes()); // mov r11, &CALL_COUNT
     s.extend_from_slice(&[0x49, 0xff, 0x03]);                       // inc qword [r11]
     // 이미 내 테이블을 가리키는가?
-    s.extend_from_slice(&LD_R14); s.extend_from_slice(&O_PTR.to_le_bytes());     // mov rdx,[r14+0xd08]
+    s.extend_from_slice(&LD_GS); s.extend_from_slice(&O_PTR.to_le_bytes());     // mov rdx,[rax+0xd08]
     s.extend_from_slice(&[0x49, 0xbb]); s.extend_from_slice(&arr.to_le_bytes());         // mov r11, TABLE
     s.extend_from_slice(&[0x4c, 0x39, 0xda]);                       // cmp rdx, r11
     let je_at = je_near_placeholder(&mut s);                        // je skip
     // 진단: 교체 직전의 원본 len / cap 기록
-    s.extend_from_slice(&LD_R14); s.extend_from_slice(&O_LEN.to_le_bytes());     // mov rdx,[r14+0xd10]
+    s.extend_from_slice(&LD_GS); s.extend_from_slice(&O_LEN.to_le_bytes());     // mov rdx,[rax+0xd10]
     s.extend_from_slice(&[0x49, 0xbb]); s.extend_from_slice(&obs.to_le_bytes());         // mov r11, &OBSERVED_LEN
     s.extend_from_slice(&[0x49, 0x89, 0x13]);                       // mov [r11], rdx
-    s.extend_from_slice(&LD_R14); s.extend_from_slice(&O_CAP.to_le_bytes());     // mov rdx,[r14+0xd00]
+    s.extend_from_slice(&LD_GS); s.extend_from_slice(&O_CAP.to_le_bytes());     // mov rdx,[rax+0xd00]
     s.extend_from_slice(&[0x49, 0xbb]); s.extend_from_slice(&ocap.to_le_bytes());        // mov r11, &OBSERVED_CAP
     s.extend_from_slice(&[0x49, 0x89, 0x13]);                       // mov [r11], rdx
     // ptr / len / cap 교체
     s.extend_from_slice(&[0x48, 0xba]); s.extend_from_slice(&arr.to_le_bytes());         // mov rdx, TABLE
-    s.extend_from_slice(&ST_R14); s.extend_from_slice(&O_PTR.to_le_bytes());     // mov [r14+0xd08], rdx
-    s.extend_from_slice(&MI_R14); s.extend_from_slice(&O_LEN.to_le_bytes());
-    s.extend_from_slice(&(len as u32).to_le_bytes());               // mov qword [r14+0xd10], len
+    s.extend_from_slice(&ST_GS); s.extend_from_slice(&O_PTR.to_le_bytes());     // mov [rax+0xd08], rdx
+    s.extend_from_slice(&MI_GS); s.extend_from_slice(&O_LEN.to_le_bytes());
+    s.extend_from_slice(&(len as u32).to_le_bytes());               // mov qword [rax+0xd10], len
     if CAP_ZERO {
-        s.extend_from_slice(&MI_R14); s.extend_from_slice(&O_CAP.to_le_bytes());
-        s.extend_from_slice(&0u32.to_le_bytes());                   // mov qword [r14+0xd00], 0
+        s.extend_from_slice(&MI_GS); s.extend_from_slice(&O_CAP.to_le_bytes());
+        s.extend_from_slice(&0u32.to_le_bytes());                   // mov qword [rax+0xd00], 0
     }
     s.extend_from_slice(&[0x49, 0xbb]); s.extend_from_slice(&cnt.to_le_bytes());         // mov r11, &PATCH_COUNT
     s.extend_from_slice(&[0x49, 0xff, 0x03]);                       // inc qword [r11]

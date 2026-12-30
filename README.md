@@ -3,7 +3,17 @@
 Source code and releases of my Teamfight Manager 2 mods and tools, one folder per item.
 The same builds are on the Steam Workshop; subscribing there is the easiest way to install them.
 
-Current game version: **0.8.0**. Every release is built for one game version (see [Releases](../../releases)): the zips for 0.8.0 are in [`game-0.8.0`](../../releases/tag/game-0.8.0); the older builds for the 0.8.0 Steam beta branch are in [`game-0.8.0b`](../../releases/tag/game-0.8.0b).
+Current game version: **0.8.1**. Every release is built for one game version, so pick the one that matches your game:
+
+| Game version | Release |
+|---|---|
+| **0.8.1** (current) | [`game-0.8.1`](../../releases/tag/game-0.8.1) |
+| 0.8.0 | [`game-0.8.0`](../../releases/tag/game-0.8.0) |
+| 0.8.0 (old Steam beta branch) | [`game-0.8.0b`](../../releases/tag/game-0.8.0b) |
+| 0.7.4 | [`game-0.7.4`](../../releases/tag/game-0.7.4) |
+| 0.7.3 | [`game-0.7.3`](../../releases/tag/game-0.7.3) |
+
+The Workshop items only carry the build for the current game version.
 
 ## Items
 
@@ -30,7 +40,7 @@ Current game version: **0.8.0**. Every release is built for one game version (se
 
 Shared code: [`common`](common) (log folder helper) and [`ui_kit`](ui_kit) (UI helpers), pulled in with `#[path = ...]`.
 
-## Also in the `game-0.8.0` release (source not in this repository)
+## Also in the `game-0.8.1` release (source not in this repository)
 
 - Cannon Minions (also on the Workshop: [3851174295](https://steamcommunity.com/sharedfiles/filedetails/?id=3851174295)).
 - Transfer & Salary Rework (new; includes and replaces Transfer & Salary Fix - do not enable both). On the Workshop it took over the former Transfer & Salary Fix item: [3846486155](https://steamcommunity.com/sharedfiles/filedetails/?id=3846486155).

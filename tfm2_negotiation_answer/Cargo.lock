@@ -8,7 +8,7 @@ version = "0.1.0"
 
 [[package]]
 name = "tfm2_negotiation_answer"
-version = "0.1.4"
+version = "0.1.8"
 dependencies = [
  "mod-api-stable",
 ]

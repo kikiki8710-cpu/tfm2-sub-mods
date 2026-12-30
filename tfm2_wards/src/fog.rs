@@ -2,7 +2,7 @@
 //! 화면 안개는 시뮬 시야판을 읽지 않는다 — 화면 쪽 격자 함수가 렌더마다 화면 유닛 위치 + 칸 가시표로 30×30 bool 을 새로 만든다
 //!   (REPORT tfm2_wards\RE\2026-12-10_경기화면-안개-렌더.md). 그 함수 진입에 걸어 원본을 부른 뒤 out 에 와드 칸 시야를 1 로 OR 한다
 //!   → 본화면 안개·이펙트 가림·미니맵 안개 3곳에 함께 적용.
-//! 격자 함수 = 정식 0.8.0 RVA 0x3540d00 `fn(out:*mut [u8;900], view:*const GameView, assets, camera:u8)` (0.8.0b 0x2f32820)
+//! 격자 함수 = 0.8.1 RVA 0x3969c50(정식 0.8.0 은 0x3540d00) `fn(out:*mut [u8;900], view:*const GameView, assets, camera:u8)` (0.8.0b 0x2f32820)
 //!   camera 0 = 양 팀 · 1 = 블루 · 2 = 레드 · 값은 1 만 쓴다(2 = 「전부 보임」 표시).
 //! 시점: 시뮬은 화면보다 먼저 끝까지 돈다 → 화면 경기 시뮬이 남긴 와드 이력(팀·칸·시작 틱·끝 틱)을 화면 재생 틱으로 고른다.
 //!   화면 재생 틱 = GameView+0x2E8 u64(정식 0.8.0 · 0.8.0b +0x2D0 · tfm2_inhibitor timer.rs GV_PLAYED 와 같음).
@@ -10,7 +10,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
-const RVA_FOG_GRID: usize = 0x3540d00;
+const RVA_FOG_GRID: usize = 0x3969c50;
 const PROLOGUE: [u8; 17] = [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0xb8, 0x38, 0x3b, 0x01, 0x00];
 const GV_PLAYED: usize = 0x2E8;
 /// 화면 경기의 게임 모드 u8(0 일반 · 1 단일 라인 · 2 데스매치) — RE\2026-12-10_경기화면-안개-렌더.md(정식 0.8.0)

@@ -52,7 +52,7 @@ const USER_ILLUST_DIR: &str = r"mods\daram2_view_plus\illust";
 const DEFAULT_ILLUST_PACK: &str = "kahluamik_illust";
 const MAX_LEVEL: usize = 12;
 // 레이아웃 상수(원작)
-const INFO_Y_ON: f32 = 745.0;
+const INFO_Y_ON: f32 = 725.0; // ★0.8.1 745→725: 스킬 칸이 게임 규격(머리줄 48 + 설명 120)을 그대로 담도록 20px 위로
 const INFO_Y_OFF: f32 = 2000.0;
 const SCROLL_Y: f32 = 105.0;
 const CONTENTS_Y: f32 = 20.0;

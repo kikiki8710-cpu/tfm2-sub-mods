@@ -2,8 +2,8 @@
 //! 메커니즘 = 게임 시야판(World 안 칸별 카운터)에 「칸에서 보이는 칸 목록」(게임이 맵 생성 때 만든 캐시)대로 +1 · 만료 때 −1.
 //!   게임은 시야판을 매 틱 새로 만들지 않고 증분만 하므로(유닛이 칸에 들어오면 +1 · 나가면 −1) 우리 몫과 섞이지 않는다.
 //!   개체 시야 상태(보임/모름)는 게임이 이 판으로 다시 계산 → 양 팀 AI 가 저절로 와드 시야를 쓴다. 부시 규칙도 캐시 그대로.
-//! 오프셋(0.8.0b 정적 디스어셈 — REPORT tfm2_wards RE 12-10 시야판): 시야판 World+0x10ba0 i32[2][30][30] · 캐시 World+0xb280(원소 0x18 · 행 0x2d0).
-//!   ⚠정식 0.8.0 은 같은지 정적 확인 안 함 → 경기마다 자체 점검(선수가 선 칸의 자기 팀 시야판 > 0 · 캐시 모양)이 실패하면 그 경기는 와드를 끈다.
+//! 오프셋(0.8.1 정적 디스어셈 — REPORT tfm2_wards RE\\2026-12-30_0.8.1-마이그.md): 아래 VIS·MASK·CACHE (0.8.0 은 World+0x10ba0 · 캐시 +0xb280 이고 비트판이 없었다).
+//!   경기마다 자체 점검(선수가 선 칸의 자기 팀 시야판 > 0 · 캐시 모양)이 실패하면 그 경기는 와드를 끈다.
 //!   읽기·쓰기는 전부 Read/WriteProcessMemory(mem.rs) — 주소가 틀려도 죽지 않는다.
 //! 판단 = 그 팀이 아는 것만(적 실제 위치 X · 시야로 본 마지막 위치·틱만). 용도:
 //!   bush  = 부시 속 적에게 일방적으로 딜교 당하는 상황(사라진 적 · 안 보이는 적에게 맞음) → 가까이 있는 우리 선수가 그 부시에
@@ -13,8 +13,12 @@
 use crate::{mem, sim::Sim};
 use std::fmt::Write;
 
-const VIS: usize = 0x10ba0;
-const CACHE: usize = 0xb280;
+/// 칸마다 「이 칸을 보는 우리 팀 칸 수」 i32[2][900](y*30+x)
+const VIS: usize = 0xda0;
+/// 0.8.1 신설 — 위 수가 0 보다 큰 칸의 비트판: [칸/64][팀] u64 (게임은 개체 시야를 이 비트로 정한다 → 수와 함께 고친다)
+const MASK: usize = 0x2c0;
+/// 「칸에서 보이는 칸 목록」 자료 포인터 — +0x18/+0x20 u32 끝 위치 표(칸마다 · 시작 = 앞 칸 끝) · +0x30/+0x38 u16 칸 번호들
+const CACHE: usize = 0xef30;
 /// 칸 크기는 게임 코드에서 읽는다(v0.2.0 · crate::visor) — 바닐라 32000 · 협곡 64581.8
 /// 와드를 박은 이유 · 앞 4개 = 자동 규칙(설정 `use.<이름>` · modes) · 5번째 = 다른 모드가 부른 수동 설치(v0.2.5 · place_manual)
 const WHY: [&str; 5] = ["bush", "gank", "obj", "split", "manual"];
@@ -220,12 +224,23 @@ impl Eng {
     }
     pub fn in_bush(&self, cell: usize) -> bool { self.bush.get(cell).map_or(false, |&b| b != 0) }
     fn uses(&self, team: usize) -> bool { self.team.map_or(true, |t| t as usize == team) }
-    fn vis_cell(&self, w: usize, side: usize, c: usize) -> i32 { mem::i32_at(w + VIS + side * 0xe10 + (c / 30) * 0x78 + (c % 30) * 4).unwrap_or(0) }
+    fn vis_cell(&self, w: usize, side: usize, c: usize) -> i32 { mem::i32_at(w + VIS + side * 0xe10 + c * 4).unwrap_or(0) }
+    /// 게임 비트판의 그 칸 비트(자체 점검용)
+    fn mask_bit(&self, w: usize, side: usize, c: usize) -> bool { mem::word(w + MASK + (c / 64) * 0x10 + side * 8).map_or(false, |m| m >> (c % 64) & 1 == 1) }
     fn bump(&mut self, w: usize, side: usize, cell: usize, d: i32) {
         for k in 0..self.wview[cell].len() {
             let v = self.wview[cell][k];
-            let a = w + VIS + side * 0xe10 + (v / 30) * 0x78 + (v % 30) * 4;
-            match mem::i32_at(a) { Some(x) if mem::set_i32(a, x + d) => {} _ => self.write_fail += 1 }
+            let a = w + VIS + side * 0xe10 + v * 4;
+            match mem::i32_at(a) {
+                Some(x) if mem::set_i32(a, x + d) => {
+                    // 게임과 같은 규칙: 수가 0 을 넘나들 때만 비트를 바꾼다
+                    if (x > 0) != (x + d > 0) {
+                        let ma = w + MASK + (v / 64) * 0x10 + side * 8; let bit = 1usize << (v % 64);
+                        match mem::word(ma) { Some(m) if mem::write_buf(ma, &(if x + d > 0 { m | bit } else { m & !bit }).to_le_bytes()) => {} _ => self.write_fail += 1 }
+                    }
+                }
+                _ => self.write_fail += 1,
+            }
             let g = &mut self.wgrid[side][v]; *g = if d > 0 { *g + 1 } else { g.saturating_sub(1) };
             if let Some(i) = self.slot { crate::visor::set(i, side, v, *g > 0); }
         }
@@ -240,16 +255,22 @@ impl Eng {
         if sm.no_structures() { let _ = writeln!(out, "{{\"t\":\"wardskip\",\"why\":\"deathmatch\"}}"); return false; }
         // 캐시 읽기(정적 · 맵 생성 때 1회 만들어진 것) — 모양이 이상하면 오프셋이 다른 버전으로 보고 끈다
         let mut cache = vec![vec![]; 900];
+        let p = mem::word(w + CACHE).unwrap_or(0);
+        let q = |o: usize| mem::word(p + o).unwrap_or(0);
+        let (op, on, cp, cn) = (q(0x18), q(0x20), q(0x30), q(0x38));
+        if p < 0x10000 || op < 0x10000 || cp < 0x10000 || on != 900 || cn > 900 * 200 { let _ = writeln!(out, "{{\"t\":\"wardfail\",\"why\":\"캐시 모양 ends={on} cells={cn}\"}}"); return false; }
+        let (mut eb, mut cb) = (vec![0u8; on * 4], vec![0u8; cn * 2]);
+        if !mem::read_buf(op, &mut eb) || (cn > 0 && !mem::read_buf(cp, &mut cb)) { let _ = writeln!(out, "{{\"t\":\"wardfail\",\"why\":\"캐시 못 읽음\"}}"); return false; }
+        let mut a = 0usize;
         for c in 0..900 {
-            let (x, y) = (c % 30, c / 30);
-            let e = w + CACHE + y * 0x2d0 + x * 0x18;
-            let (ptr, len) = (mem::word(e + 8).unwrap_or(0), mem::word(e + 0x10).unwrap_or(usize::MAX));
-            if len > 200 || (len > 0 && ptr < 0x10000) { let _ = writeln!(out, "{{\"t\":\"wardfail\",\"why\":\"캐시 칸 {c} len={len}\"}}"); return false; }
-            for k in 0..len {
-                let (vx, vy) = (mem::word(ptr + k * 16).unwrap_or(99), mem::word(ptr + k * 16 + 8).unwrap_or(99));
-                if vx >= 30 || vy >= 30 { let _ = writeln!(out, "{{\"t\":\"wardfail\",\"why\":\"캐시 원소 {c}/{k}\"}}"); return false; }
-                cache[c].push(vy * 30 + vx);
+            let b = u32::from_le_bytes([eb[c * 4], eb[c * 4 + 1], eb[c * 4 + 2], eb[c * 4 + 3]]) as usize;
+            if b < a || b > cn || b - a > 200 { let _ = writeln!(out, "{{\"t\":\"wardfail\",\"why\":\"캐시 칸 {c} {a}..{b}\"}}"); return false; }
+            for k in a..b {
+                let v = u16::from_le_bytes([cb[k * 2], cb[k * 2 + 1]]) as usize;
+                if v >= 900 { let _ = writeln!(out, "{{\"t\":\"wardfail\",\"why\":\"캐시 원소 {c}/{k}\"}}"); return false; }
+                cache[c].push(v);
             }
+            a = b;
         }
         self.cache = cache;
         self.wall = self.cache.iter().map(|v| v.is_empty()).collect();
@@ -280,7 +301,8 @@ impl Eng {
             let e = sm.ent(*h); if e == 0 { continue; }
             let Some((x, y)) = sm.pos(e) else { continue };
             self.home[i] = (x as i64, y as i64);
-            tot += 1; if self.teams[i] < 2 && self.vis_cell(w, self.teams[i], cell_of(x as i64, y as i64)) > 0 { ok += 1; }
+            let c = cell_of(x as i64, y as i64);
+            tot += 1; if self.teams[i] < 2 && self.vis_cell(w, self.teams[i], c) > 0 && self.mask_bit(w, self.teams[i], c) { ok += 1; }
         }
         let nwall = self.wall.iter().filter(|&&b| b).count(); let nbush = self.bush.iter().filter(|&&b| b != 0).count();
         let avg = self.cache.iter().map(|v| v.len()).sum::<usize>() as f64 / (900 - nwall).max(1) as f64;

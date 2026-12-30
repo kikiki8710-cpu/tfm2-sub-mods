@@ -8,7 +8,7 @@
 
 필요한 것
 ---------
-- Windows 10/11 64비트, 팀파이트 매니저 2 0.8.0
+- Windows 10/11 64비트, 팀파이트 매니저 2 0.8.1
 - PC VR 헤드셋과 OpenXR 런타임
   (Quest 3 + 에어 링크에서 확인. 유선 Link·Virtual Desktop·SteamVR 헤드셋은 미확인.
   Quest 단독 실행은 안 됩니다.)

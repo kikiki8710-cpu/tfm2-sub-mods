@@ -7,10 +7,11 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// 신챔프 추가 후보 Vec<String> 생성 함수 — ★0.6.0 재핀(MIG/manifest/tfm2_champion_exclude.json HOOK_RVA, FN_UNIQUE size 331 동일; 0.5.6 0x1894610).
-pub const HOOK_RVA: usize = 0x226e0d0;
-/// 프롤로그: push rbp; push r15; push r14; push r12; push rsi; push rdi; push rbx; sub rsp,0xA0 (17B, rip-rel 없음)
-const HOOK_ORIG: [u8; 17] = [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA0, 0x00, 0x00, 0x00];
-const ORIG_LEN: usize = 17;
+pub const HOOK_RVA: usize = 0x234e3d0;
+/// ★0.8.1: 거르는 반복자가 이 함수 안으로 합쳐져 진입이 바뀜(구 17B = push7 + sub rsp,0xA0 · 331B → 1039B). 출력 계약(rcx=out Vec, rax=out)은 그대로.
+/// 프롤로그: push rbp; push r15; push r14; push r13; push r12; push rsi; push rdi; push rbx; sub rsp,0xE8 (19B, rip-rel 없음)
+const HOOK_ORIG: [u8; 19] = [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xE8, 0x00, 0x00, 0x00];
+const ORIG_LEN: usize = 19;
 const FREE_REMOVED: bool = false; // 제거한 String 힙 버퍼는 의도적 leak(패치데이당 몇 개·교차 힙 free 위험 회피)
 const MAX_CANDIDATES: usize = 4096;
 const MAX_NAME_LEN: usize = 256;
@@ -146,7 +147,7 @@ fn jmp_abs(target: usize) -> [u8; 12] {
     b
 }
 
-/// 진입 트램폴린 설치(프롤로그 17B 실측 검증·외부 훅이면 체인). 1회.
+/// 진입 트램폴린 설치(프롤로그 19B 실측 검증·외부 훅이면 체인). 1회.
 pub unsafe fn install_hook() -> Result<String, String> {
     let base = GetModuleHandleW(core::ptr::null());
     if base == 0 { return Err("GetModuleHandleW(null)=0".into()); }

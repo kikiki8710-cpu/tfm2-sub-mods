@@ -10,7 +10,7 @@ on a large curved screen in front of you.
 
 What you need
 -------------
-- Windows 10/11, 64-bit, Teamfight Manager 2 version 0.8.0
+- Windows 10/11, 64-bit, Teamfight Manager 2 version 0.8.1
 - A PC VR headset with an OpenXR runtime
   (tested: Quest 3 with Air Link. Link cable, Virtual Desktop and SteamVR
   headsets should work too but are not tested. Standalone Quest does not work.)

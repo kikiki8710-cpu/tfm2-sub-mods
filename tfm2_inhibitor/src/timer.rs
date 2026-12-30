@@ -13,9 +13,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-pub const RVA_MINIMAP: usize = 0x3541b30;
+pub const RVA_MINIMAP: usize = 0x396abe0; // (0.8.0 0x3541b30)
 /// 진입 16B(검증용) — 앞 12B(push×8)만 트램폴린으로 옮긴다(복귀 0x23a18cc = sub rsp,0xC58 명령 경계)
-pub const PRO_MINIMAP: [u8; 16] = [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x48]; // 0.8.0 sub rsp,0xC48 (0.8.0b 0xC58)
+pub const PRO_MINIMAP: [u8; 16] = [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x78]; // 0.8.1 sub rsp,0xC78 (0.8.0 0xC48 · 0.8.0b 0xC58)
 
 // GameView(0.8.0 · 괄호 = 0.8.0b · 일괄 +0x18) — 근거 = 신 0x3541b30 asm 대조(RE\2026-12-09_0.8.0-재핀판정.md)
 const GV_NO_MINIMAP: usize = 0x159; // u8 != 0 → 미니맵 안 그림 (0x141)
@@ -37,7 +37,7 @@ const VE_DEAD: usize = 0x282;      // (0x1BA · dead-retain 신 0x2f33260 `cmp b
 const VE_X: usize = 0x23C;         // (0x17C)
 const VE_Y: usize = 0x240;         // (0x180)
 // Assets(a5): +0x4F0 bit0 → 바닐라 미니맵 타이머 글자 26, 아니면 18 (0.8.0b·0.8.0 그대로)
-const AS_BIG_FONT: usize = 0x4F0;
+const AS_BIG_FONT: usize = 0x520; // (0.8.0 0x4F0)
 
 type FnMinimap = extern "win64" fn(usize, usize, usize, usize, usize, usize, usize, usize) -> usize;
 pub static NEXT: AtomicUsize = AtomicUsize::new(0);
