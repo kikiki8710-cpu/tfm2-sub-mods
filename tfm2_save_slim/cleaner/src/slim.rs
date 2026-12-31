@@ -84,6 +84,22 @@ pub struct Report { pub rows: usize, pub removed: usize, pub refs: usize, pub sk
 
 pub struct Plan { cuts: Vec<(usize, usize)>, sets: BTreeMap<usize, u64>, pub report: Report }
 
+/// 기록의 첫머리(경기 규칙 값)처럼 생겼는가: 형식 번호가 같고, 시간 둘은 1초~, 나머지 넷은 작은 수
+fn rule_like(b: &[u8], p: usize, key: &[u8]) -> bool {
+    b[p..p + 8] == key[..8] && (1..3).all(|i| (1_000..1_000_000_000).contains(&q(b, p + i * 8).unwrap()))
+        && (3..7).all(|i| q(b, p + i * 8).unwrap() < 1_000_000)
+}
+
+/// [기록 수][0][첫머리]… 를 찾는다. 적힌 기록 수와 찾은 수가 맞을 때만 돌려준다 (마지막 표는 뒤에 딴 것이 더 있을 수 있다)
+fn find(b: &[u8], from: usize, lim: usize, last: bool, hit: impl Fn(usize) -> bool) -> Option<(usize, Vec<usize>)> {
+    let mut h = Vec::new(); let mut p = from;
+    while p + 56 <= lim { if q(b, p - 8) == Some(0) && b[p] != 0 && hit(p) { h.push(p); p += 56 } else { p += 1 } }
+    let c = h.first()? - 16; let n = q(b, c)? as usize;
+    if c < from || n == 0 || n > h.len() || (!last && n != h.len()) { return None; }
+    h.truncate(n);
+    h.windows(2).all(|w| w[1] - w[0] >= 50_000).then_some((c, h))
+}
+
 pub fn plan(b: &[u8]) -> Result<Plan, String> {
     let h = hits(b);
     // 경기의 [버전][번호][버전][번호] 쌍은 번호가 2 여도 패치 표가 아니다
@@ -104,14 +120,14 @@ pub fn plan(b: &[u8]) -> Result<Plan, String> {
     for (k, t) in tab.iter().enumerate() {
         let d0 = t.end + 8; let end = tab.get(k + 1).map(|x| x.at);
         let key = &b[d0..d0 + 56]; let lim = end.unwrap_or(b.len());
-        let mut heads = Vec::new(); let mut p = d0 + 56;
-        while p + 56 <= lim { if b[p] == key[0] && &b[p..p + 56] == key { heads.push(p); p += 56 } else { p += 1 } }
-        if heads.is_empty() { if end.map_or(false, |e| q(b, e - 8) != Some(0)) { skipped.push(t.ver.clone()); } continue; }
-        let c = heads[0] - 16; let cnt = q(b, c).unwrap() as usize;
-        if end.is_none() && cnt == 0 { continue; }
-        let bad = cnt == 0 || cnt > heads.len() || (end.is_some() && cnt != heads.len())
-            || heads[..cnt].iter().any(|p| q(b, p - 8) != Some(0)) || heads[..cnt].windows(2).any(|w| w[1] - w[0] < 50_000);
-        if bad { if end.is_some() || cnt < 100_000 { skipped.push(t.ver.clone()); } continue; }
+        let (from, last) = (d0 + 56, end.is_none());
+        // 지금 값과 첫머리(경기 규칙)가 같은 자리로 먼저 찾고, 규칙이 도중에 바뀌어 안 맞으면 규칙처럼 생긴 자리로 찾는다
+        let Some((c, heads)) = find(b, from, lim, last, |p| &b[p..p + 56] == key).or_else(|| find(b, from, lim, last, |p| rule_like(b, p, key))) else {
+            // 기록이 0개면 다음 패치 바로 앞이 그 개수 0 이다
+            if end.map_or(false, |e| q(b, e - 8) != Some(0)) { skipped.push(t.ver.clone()); }
+            continue;
+        };
+        let cnt = heads.len();
         // 마지막 표의 마지막 기록은 끝을 모르므로 (s, 0) 으로 두고 늘 남긴다
         let rows = (0..cnt).map(|j| (heads[j] - 8, if j + 1 < cnt { heads[j + 1] - 8 } else { end.unwrap_or(0) })).collect();
         es.push(Entry { ver: t.ver.clone(), count_at: c, rows, data: c - d0 - roster(b, d0, c) });

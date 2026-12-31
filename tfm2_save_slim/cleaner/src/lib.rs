@@ -70,7 +70,7 @@ pub fn clean(p: &Path) -> Result<Option<Done>, String> {
     if pl.report.removed == 0 { return Ok(None); }
     let new = slim::pack(&s, &pl).map_err(e)?; let r = pl.report; drop(s.body);
     let s2 = slim::open(&new).map_err(|x| format!("CHECK {x}"))?; let r2 = slim::plan(&s2.body).map_err(|x| format!("CHECK {x}"))?.report;
-    if s2.body.len() != r.after || r2.removed != 0 || r2.refs != r.refs || r2.rows != r.rows - r.removed || r2.skipped != r.skipped { return Err("CHECK result".into()); }
+    if s2.body.len() != r.after || r2.removed != 0 || r2.refs != r.refs || r2.rows != r.rows - r.removed || r2.skipped != r.skipped { return Err(format!("CHECK result {r:?} -> {r2:?} len {}", s2.body.len())); }
     let dir = p.parent().unwrap_or(Path::new(".")).join("cleaner_backup"); std::fs::create_dir_all(&dir).map_err(e)?;
     let name = p.file_name().ok_or("name")?.to_string_lossy().to_string();
     let backup = (0..).map(|i| dir.join(if i == 0 { format!("{name}.original") } else { format!("{name}.original{i}") })).find(|b| !b.exists()).unwrap();
