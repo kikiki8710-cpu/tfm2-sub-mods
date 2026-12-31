@@ -104,7 +104,8 @@ pub fn plan(b: &[u8]) -> Result<Plan, String> {
     let h = hits(b);
     // 경기의 [버전][번호][버전][번호] 쌍은 번호가 2 여도 패치 표가 아니다
     let pair = |j: usize| h.get(j + 1).map_or(false, |y| y.at == h[j].end + 8) || (j > 0 && h[j - 1].end + 8 == h[j].at);
-    let two: Vec<&Hit> = (0..h.len()).filter(|&j| h[j].val == 2 && !pair(j)).map(|j| &h[j]).collect();
+    let two: Vec<&Hit> = (0..h.len()).filter(|&j| h[j].val == 2 && !pair(j) && h[j].end + 64 <= b.len() && rule_like(b, h[j].end + 8, &b[h[j].end + 8..h[j].end + 16])).map(|j| &h[j]).collect();
+    // 패치 소식 글의 [버전][새 챔피언 수]도 같은 꼴이라, 뒤에 경기 규칙이 오는 것만 본다
     // 패치 표 = 앞 칸의 개수만큼 이어지고 간격이 50KB 를 넘는 첫 묶음
     let i = (0..two.len()).find(|&i| {
         let n = q(b, two[i].at.wrapping_sub(8)).unwrap_or(0) as usize;
