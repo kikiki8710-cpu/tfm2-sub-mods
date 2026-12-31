@@ -1,6 +1,6 @@
 //! 상세전술: 공식 UI·세이브 API + 내 팀 한정 AI 문턱 적용.
 #![allow(dead_code)]
-mod platform; mod micro; mod sites; mod tactics; mod values; mod save; mod sha256; mod roster; mod presentation; mod ui; mod lang;
+mod platform; mod micro; mod sites; mod tactics; mod values; mod save; mod sha256; mod roster; mod presentation; mod ui; mod lang; mod transfer;
 mod extra_lane; mod extra_combat; mod extra_ops; mod verified_candidates;
 #[cfg(feature="replay_ab")] mod replay_ab;
 #[path = "../../common/log_dir.rs"] mod log_dir;
@@ -54,6 +54,7 @@ fn init(host:&StableHost)->StableMod {
         let _=LOG.set(out.join("detail_tactics.log"));
         #[cfg(feature="replay_ab")] replay_ab::init(dir,&out);
         for l in values::init(dir){log(&l);}
+        transfer::init(dir);
         Ok(())
     })();
     match setup {Ok(())=>host.log(LogLevel::Info,"상세전술 준비: 팀전술 화면의 상세전술 버튼"),Err(e)=>host.log(LogLevel::Error,&e)}

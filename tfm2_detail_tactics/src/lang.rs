@@ -37,6 +37,8 @@ fn en_ui(ko: &str) -> Option<&'static str> {
         "단계별 숫자는 모드 폴더의 detail_tactics_values.cfg에서 바꾸면 자동 반영됩니다." =>
             "Low/High values can be edited in detail_tactics_values.cfg in the mod folder (applied automatically).",
         "취소" => "Cancel",
+        "내보내기" => "Export",
+        "가져오기" => "Import",
         "확인" => "OK",
         "서로 다름 · 다시 선택" => "Mixed - pick again",
         "기본 · 켬" => "Default - On",
@@ -74,6 +76,30 @@ fn en_ui(ko: &str) -> Option<&'static str> {
 pub fn category_info(name: &'static str, n: usize) -> String {
     if ko() { format!("{} · {}개 전술  |  적용되지 않는 포지션은 빈칸으로 표시합니다.", name, n) }
     else { format!("{} - {} tactics  |  Blank cells = the tactic does not apply to that position.", ui(name), n) }
+}
+
+/// 내보내기·가져오기 결과 줄(숫자·파일 이름이 들어가 따로).
+pub fn exported(n: usize) -> String {
+    if ko() { format!("전술 {n}개를 모드 폴더의 {}에 내보냈습니다.", crate::transfer::FILE_NAME) }
+    else { format!("Exported {n} tactics to {} in the mod folder.", crate::transfer::FILE_NAME) }
+}
+pub fn imported(n: usize, skipped: usize) -> String {
+    let mut s = if ko() { format!("전술 {n}개를 가져왔습니다. 확인을 눌러야 적용됩니다.") }
+        else { format!("Imported {n} tactics. Press OK to apply them.") };
+    if skipped > 0 { s += &if ko() { format!(" (읽지 못한 줄 {skipped}개는 건너뜀)") } else { format!(" ({skipped} unreadable lines skipped)") }; }
+    s
+}
+pub fn transfer_error(e: &crate::transfer::Error) -> String {
+    use crate::transfer::Error::*;
+    let f = crate::transfer::FILE_NAME;
+    match (e, ko()) {
+        (Missing, true) => format!("모드 폴더에 {f}가 없습니다. 먼저 내보내기를 누르거나 파일을 넣으세요."),
+        (Missing, false) => format!("{f} is not in the mod folder. Export first, or put the file there."),
+        (Format, true) => format!("{f}가 상세전술 파일이 아닙니다. 바뀐 것은 없습니다."),
+        (Format, false) => format!("{f} is not a Detail Tactics file. Nothing was changed."),
+        (Io, true) => format!("{f}를 읽거나 쓰지 못했습니다. 바뀐 것은 없습니다."),
+        (Io, false) => format!("Could not read or write {f}. Nothing was changed."),
+    }
 }
 
 pub fn tactic_name(t: usize) -> &'static str {

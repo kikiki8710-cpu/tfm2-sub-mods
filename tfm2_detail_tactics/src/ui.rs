@@ -1,14 +1,14 @@
 //! 게임 팀전술 창에 버튼 + 종류별 탭과 포지션별 상세전술 모달.
-use crate::{tactics::{self,Kind,Scope},save,presentation::{self,CATEGORIES},lang};
+use crate::{tactics::{self,Kind,Scope},save,transfer,presentation::{self,CATEGORIES},lang};
 use mod_api_stable::StableClient;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool,Ordering::Relaxed};
 #[path = "../../ui_kit/dropdown_stable.rs"] mod dd;
 const POP:&str="main.dt_modal";
 const PARENT:&str="main.contents.strategy";
-struct Editor { open:bool, tab:usize, draft:[[u8;6];tactics::N], dirty:bool, dropdown:Option<(usize,usize)> }
-impl Default for Editor { fn default()->Self{Self{open:false,tab:0,draft:[[0;6];tactics::N],dirty:true,dropdown:None}} }
-static EDIT:Mutex<Editor>=Mutex::new(Editor{open:false,tab:0,draft:[[0;6];tactics::N],dirty:true,dropdown:None});
+struct Editor { open:bool, tab:usize, draft:[[u8;6];tactics::N], dirty:bool, dropdown:Option<(usize,usize)>, note:Option<String> }
+impl Default for Editor { fn default()->Self{Self{open:false,tab:0,draft:[[0;6];tactics::N],dirty:true,dropdown:None,note:None}} }
+static EDIT:Mutex<Editor>=Mutex::new(Editor{open:false,tab:0,draft:[[0;6];tactics::N],dirty:true,dropdown:None,note:None});
 static DROPDOWN_OPEN:AtomicBool=AtomicBool::new(false);
 const ITEM_IDS:[&str;3]=["lv0","lv1","lv2"];
 // UI 전용 칸. 저장·적용은 기존 원딜(3), 서폿(4) 슬롯을 그대로 쓴다.
@@ -79,7 +79,8 @@ fn source()->String{
       s+=&format!("#sep_end:color {{ ignore_event:true; x:30px; y:{}px; width:1650px; height:1px; color:#3a3e52ff; }}\n",(presentation::tab_ids(tab).len()*76).saturating_sub(1));
       s+="}}\n";
     }
-    s+=&label("category_info",30,862,1370,38,16,"");
+    s+=&label("category_info",30,862,930,38,16,"");
+    s+=&button("export",990,862,210,lang::ui("내보내기"));s+=&button("import",1220,862,210,lang::ui("가져오기"));
     s+=&button("reset",1450,862,230,lang::ui("전부 기본으로"));
     s+=&label("config",30,916,1120,30,14,lang::ui("단계별 숫자는 모드 폴더의 detail_tactics_values.cfg에서 바꾸면 자동 반영됩니다."));
     s+=&button("cancel",1220,912,210,lang::ui("취소"));s+=&button("ok",1450,912,230,lang::ui("확인"));
@@ -111,7 +112,21 @@ fn register_popup(ctx:&mut StableClient<'_>){
     for tab in 0..CATEGORIES.len(){register(ctx,&format!("tab{tab}"),move||{
         let mut e=EDIT.lock().unwrap_or_else(|e|e.into_inner());if e.open{e.switch_tab(tab);}
     });}
-    register(ctx,"reset",||{let mut e=EDIT.lock().unwrap_or_else(|e|e.into_inner());close_dropdown(&mut e);e.draft=[[0;6];tactics::N];e.dirty=true;});
+    register(ctx,"reset",||{let mut e=EDIT.lock().unwrap_or_else(|e|e.into_inner());close_dropdown(&mut e);e.draft=[[0;6];tactics::N];e.note=None;e.dirty=true;});
+    // 내보내기 = 지금 창에 보이는 선택(확인 전 편집 포함)을 파일로. 가져오기 = 파일을 창에만 채운다(적용·저장은 확인).
+    register(ctx,"export",||{
+        let mut e=EDIT.lock().unwrap_or_else(|e|e.into_inner());if !e.open{return;}close_dropdown(&mut e);
+        let r=transfer::export(&e.draft);crate::log(&format!("내보내기: {r:?}"));
+        e.note=Some(match r{Ok(n)=>lang::exported(n),Err(x)=>lang::transfer_error(&x)});e.dirty=true;
+    });
+    register(ctx,"import",||{
+        let mut e=EDIT.lock().unwrap_or_else(|e|e.into_inner());if !e.open{return;}close_dropdown(&mut e);
+        let r=transfer::import();
+        e.note=Some(match r{
+            Ok(p)=>{crate::log(&format!("가져오기: 전술 {}개 · 건너뜀 {}줄",p.count,p.skipped));e.draft=p.draft;lang::imported(p.count,p.skipped)}
+            Err(x)=>{crate::log(&format!("가져오기 실패: {x:?}"));lang::transfer_error(&x)}
+        });e.dirty=true;
+    });
     for tab in 0..CATEGORIES.len(){for row in 0..presentation::tab_ids(tab).len(){for col in 0..=COL_DUO{
         let id=format!("page{tab}.contents.{}",cell_id(row,col));
         register(ctx,&id,move||{
@@ -145,7 +160,7 @@ pub fn tick(ctx:&mut StableClient<'_>,frame:u64){
                 if e.open{return;}
                 close_dropdown(&mut e);dd::reset_cache();
                 for t in 0..tactics::N{for c in 0..6{e.draft[t][c]=tactics::level(t,c);}}
-                e.open=true;e.switch_tab(0);
+                e.open=true;e.note=None;e.switch_tab(0);
             });
         }
     }
@@ -179,7 +194,8 @@ pub fn tick(ctx:&mut StableClient<'_>,frame:u64){
     text(ctx,&format!("{POP}.status"),lang::ui(if tactics::armed(){if tactics::any_all_teams(){"적용 준비됨 · 모든 팀 적용 켜짐(설정 파일)"}else{"내 팀 적용 준비됨"}}else{"내 팀 선수 / 세이브 설정을 확인 중입니다. 확인이 끝나면 자동 적용합니다."}));
     // 창을 만들 때 넣은 고정 문구도 현재 언어로(게임 중 언어 변경 대응 · text 는 같으면 쓰지 않는다)
     for(id,s)in [("title","상세전술"),("hint","종류별 탭에서 전술을 고르고 풀다운으로 설정합니다. 확인하면 내 팀에 적용합니다. 게임을 저장(저장하기·자동 저장)해야 다음 실행에도 남습니다."),("name_header","전술 / 적용 상태"),
-                 ("config","단계별 숫자는 모드 폴더의 detail_tactics_values.cfg에서 바꾸면 자동 반영됩니다."),("reset.caption","전부 기본으로"),("cancel.caption","취소"),("ok.caption","확인")]{text(ctx,&format!("{POP}.{id}"),lang::ui(s));}
+                 ("export.caption","내보내기"),("import.caption","가져오기"),("reset.caption","전부 기본으로"),("cancel.caption","취소"),("ok.caption","확인")]{text(ctx,&format!("{POP}.{id}"),lang::ui(s));}
+    text(ctx,&format!("{POP}.config"),e.note.as_deref().unwrap_or(lang::ui("단계별 숫자는 모드 폴더의 detail_tactics_values.cfg에서 바꾸면 자동 반영됩니다.")));
     for(c,n)in tactics::POS_NAMES.iter().enumerate(){text(ctx,&format!("{POP}.col{c}"),lang::ui(n));}
     for(tab,c)in CATEGORIES.iter().enumerate(){text(ctx,&format!("{POP}.tab{tab}.caption"),lang::ui(c.name));}
     let category=&CATEGORIES[e.tab];
@@ -272,6 +288,8 @@ pub fn leave(){let mut e=EDIT.lock().unwrap_or_else(|e|e.into_inner());close_dro
         for t in 0..tactics::N{all.push(lang::tactic_name(t).into());all.push(lang::tactic_desc(t).into());for lv in 0..3{all.push(choice(t,lv));}}
         for(tab,c)in CATEGORIES.iter().enumerate(){all.push(lang::category_info(c.name,presentation::tab_ids(tab).len()));}
         for s in ["내 팀 적용 준비됨","적용 준비됨 · 모든 팀 적용 켜짐(설정 파일)","내 팀 선수 / 세이브 설정을 확인 중입니다. 확인이 끝나면 자동 적용합니다."," · 이번 버전 미지원"," · 설치 실패(원본 유지)"," · 준비 중","원본 유지"]{all.push(lang::ui(s).into());}
+        all.push(lang::exported(3));all.push(lang::imported(3,1));
+        for x in [transfer::Error::Missing,transfer::Error::Format,transfer::Error::Io]{all.push(lang::transfer_error(&x));}
         lang::set_ko_for_test(true);
         for s in &all{assert!(!hangul(s),"영어 모드 한글: {}",s.chars().take(80).collect::<String>());}
         // 한국어 모드는 지금 문구 그대로(창 정의가 영어 판과 달라야 하고 원래 제목을 담는다)

@@ -227,10 +227,11 @@ pub fn level(t: usize, col: usize) -> u8 { if t < N && col < 6 { LEVEL[t][col].l
 /// 라인 로밍용 값이 상대 정글 침투 결정에 섞이는 것을 막으려고 세 전술을 통째로 뺐다.
 pub const RETIRED: &[&str] = &["liner_roam_self_hp", "liner_roam_call_chance", "roam_retry_extra_seconds"];
 pub fn retired(t: usize) -> bool { t < N && RETIRED.contains(&TACTICS[t].id) }
+/// 이 전술이 가질 수 있는 가장 높은 단계.
+pub fn max_level(t: usize) -> u8 { if retired(t) { LV_BASE } else if TACTICS[t].kind == Kind::Toggle { LV_LOW } else { LV_HIGH } }
 pub fn set_level(t: usize, col: usize, lv: u8) {
     if t >= N || col >= 6 { return; }
-    let max = if retired(t) { LV_BASE } else if TACTICS[t].kind == Kind::Toggle { LV_LOW } else { LV_HIGH };
-    LEVEL[t][col].store(lv.min(max), Relaxed);
+    LEVEL[t][col].store(lv.min(max_level(t)), Relaxed);
     STATE_VER.fetch_add(1, Relaxed);
 }
 pub fn state_version() -> u32 { STATE_VER.load(Relaxed) }
