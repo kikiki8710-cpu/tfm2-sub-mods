@@ -3,20 +3,20 @@
 //!   협곡 0.8.0 판은 좌표→칸 변환 상수 271곳 중 259곳을 자기 축척(M=0x0103C8479676A2EB · 한 칸 64,581.8)으로 바꾸고,
 //!   시야 함수 0x1ba9f30 안의 팀0·팀1 시야판 검사 블록(0x1baa96f·0x1baa9bc)을 자기 엔진 점프로 덮는다
 //!   → 시야판 +1 만으로는 협곡에서 개체가 안 보이게 된다 + 칸 크기 32000 가정이 틀린다.
-//! ⚠위 주소는 0.8.0 것. 0.8.1 = 시야 함수 0x18a9c40 · 칸 변환 0x18aa104 · 판정 0x18aa4b1(보는 팀 비트를 한 바이트로 모은다).
-//!   협곡의 0.8.1 판이 이 함수를 어떻게 바꾸는지는 아직 모른다(미확인).
+//! ⚠위 주소는 0.8.0 것. 0.8.1 = 시야 함수 0x18a9c40 · 칸 변환 0x18aa104 · 판정 0x18aa4b1~0x18aa4bf(보는 팀 비트를 한 바이트로 모은다).
+//!   협곡 0.8.1 판(0.1.107 · 12-31 실행 중 메모리)은 0x18aa4b5 8B 를 자기 판정으로 덮고 0x18aa4bd 로 돌아온다.
 //! ① 칸 크기: 게임 코드의 변환 명령 자체(0x18aa104 `shr rax,s ; movabs rcx,M ; mul rcx`)를 읽어 게임과 같은 식으로 칸을 계산한다.
 //!   cell = min(((x >> s) as u128 * M) >> 64, 29) · 한 칸(실수) = 2^(64+s)/M. 모양이 다르면 바닐라 값(32000)을 쓴다.
-//! ② 개체 시야 OR: 시야판 판정 직후(0x18aa4b1)에 걸어,
-//!   그 개체 칸(게임이 이미 바꾼 칸 번호)이 그 팀 와드 시야 칸이면 그 팀 비트를 켠다. 은신 개체는 게임이 이 자리를 건너뛴다.
+//! ② 개체 시야 OR: 시야판 판정이 끝난 자리(0x18aa4c0 · v0.2.8 · 협곡이 덮는 곳 바로 뒤라 서로 안 겹침)에 걸어,
+//!   그 개체 칸(게임이 이미 바꾼 칸 번호)이 그 팀 와드 시야 칸이면 그 팀 비트를 켠다. 은신 개체도 이 자리로 오므로 스텁이 거른다.
 //!   경기(World)마다 칸 표가 따로 — 여러 스레드가 경기를 동시에 돌린다.
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
 
 const RVA_CELL: usize = 0x18aa104;
-const RVA_MERGE: usize = 0x18aa4b1;
-/// 0x18aa4b1 원래 15B = and r9d,1 ; lea ecx,[r8+r9*2] ; or r13b,[rbp+0x30] ; or r13b,cl (r13b = 이 개체를 보는 팀 비트 · 복귀 0x18aa4c0)
-///   은신(개체 표 +0x10 비트 2)인 개체는 게임이 0x18aa477 에서 이 자리를 건너뛰므로 따로 안 거른다.
-const MERGE_ORIG: [u8; 15] = [0x41, 0x83, 0xe1, 0x01, 0x43, 0x8d, 0x0c, 0x48, 0x44, 0x0a, 0x6d, 0x30, 0x41, 0x08, 0xcd];
+const RVA_MERGE: usize = 0x18aa4c0;
+/// 0x18aa4c0 원래 5B = or r13b,[r11+r12+0xf] (r13b = 이 개체를 보는 팀 비트 · 복귀 0x18aa4c5)
+///   은신(개체 표 +0x10 비트 2)인 개체는 게임이 0x18aa477 에서 판정을 건너뛰고 바로 여기로 온다 → 스텁이 같은 비트를 보고 와드를 안 센다.
+const MERGE_ORIG: [u8; 5] = [0x47, 0x0a, 0x6c, 0x23, 0x0f];
 /// 시야 함수가 쥔 World 포인터(rcx)는 SDK state 의 world 보다 0x2c0 안쪽이다(게임 0.8.1 부터)
 const WORLD_INNER: usize = 0x2c0;
 
@@ -43,7 +43,6 @@ pub fn mid(k: i64) -> i64 { ((k as f64 + 0.5) * cell_f()) as i64 }
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> usize;
-    fn VirtualAlloc(addr: usize, size: usize, t: u32, p: u32) -> usize;
     fn VirtualProtect(addr: usize, size: usize, p: u32, old: *mut u32) -> i32;
     fn FlushInstructionCache(h: isize, addr: usize, size: usize) -> i32;
 }
@@ -103,12 +102,15 @@ unsafe extern "win64" fn ward_vis(inner: usize, cell: u64) -> u32 {
     0
 }
 
-/// 0x18aa4b1 에 거는 스텁: 원래 15B 를 먼저 하고 → 와드면 r13b(이 개체를 보는 팀 비트)에 OR.
+/// 0x18aa4c0 에 거는 스텁: 원래 5B 를 먼저 하고 → 은신이 아니고 와드면 r13b(이 개체를 보는 팀 비트)에 OR.
 /// 스택 16 정렬 · 플래그·휘발 레지스터 보존. 개체 표 원소 = r11+r12 (칸 번호 u16 +0xc) · [rbp+0x48] = 안쪽 World.
 fn stub(func: usize, ret: usize) -> Vec<u8> {
     let mut c: Vec<u8> = vec![];
     c.extend_from_slice(&MERGE_ORIG);
     c.push(0x9c); // pushfq
+    c.extend_from_slice(&[0x43, 0xf6, 0x44, 0x23, 0x10, 0x04]); // test byte [r11+r12+0x10],4 (은신)
+    c.extend_from_slice(&[0x0f, 0x85, 0, 0, 0, 0]); // jne → popfq
+    let body = c.len();
     c.extend_from_slice(&[0x48, 0x81, 0xec, 0xc8, 0, 0, 0]); // sub rsp,0xc8
     c.extend_from_slice(&[0x48, 0x89, 0x44, 0x24, 0x20, 0x48, 0x89, 0x4c, 0x24, 0x28, 0x48, 0x89, 0x54, 0x24, 0x30]); // rax rcx rdx
     c.extend_from_slice(&[0x4c, 0x89, 0x44, 0x24, 0x38, 0x4c, 0x89, 0x4c, 0x24, 0x40, 0x4c, 0x89, 0x54, 0x24, 0x48, 0x4c, 0x89, 0x5c, 0x24, 0x50]); // r8 r9 r10 r11
@@ -125,6 +127,7 @@ fn stub(func: usize, ret: usize) -> Vec<u8> {
     c.extend_from_slice(&[0x48, 0x8b, 0x44, 0x24, 0x20, 0x48, 0x8b, 0x4c, 0x24, 0x28, 0x48, 0x8b, 0x54, 0x24, 0x30]); // rax rcx rdx
     c.extend_from_slice(&[0x4c, 0x8b, 0x44, 0x24, 0x38, 0x4c, 0x8b, 0x4c, 0x24, 0x40, 0x4c, 0x8b, 0x54, 0x24, 0x48, 0x4c, 0x8b, 0x5c, 0x24, 0x50]); // r8 r9 r10 r11
     c.extend_from_slice(&[0x48, 0x81, 0xc4, 0xc8, 0, 0, 0]); // add rsp,0xc8
+    let skip = (c.len() - body) as i32; c[body - 4..body].copy_from_slice(&skip.to_le_bytes());
     c.push(0x9d); // popfq
     c.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]); c.extend_from_slice(&ret.to_le_bytes());
     c
@@ -140,19 +143,19 @@ pub fn install() -> String {
         let base = GetModuleHandleW(std::ptr::null());
         if base == 0 { return "시야 OR 훅: 게임 모듈 없음".into(); }
         let at = base + RVA_MERGE;
-        let mut cur = [0u8; 15];
+        let mut cur = [0u8; 5];
         if !crate::mem::read_buf(at, &mut cur) { return "시야 OR 훅: 못 읽음".into(); }
         if cur != MERGE_ORIG { return format!("시야 OR 훅: 자리가 다름(버전이 다르거나 다른 모드가 걸었음) {:02x?} — 안 걺(시야판 방식만)", cur); }
-        let code = stub(ward_vis as usize, at + 15);
-        let tr = VirtualAlloc(0, 512, 0x3000, 0x40);
-        if tr == 0 { return "시야 OR 훅: 할당 실패".into(); }
+        let code = stub(ward_vis as usize, at + 5);
+        let tr = crate::finefog::alloc_near(at);
+        let Some(rel) = (if tr == 0 { None } else { crate::finefog::rel32(at, tr) }) else { return "시야 OR 훅: 가까운 메모리 할당 실패".into() };
         std::ptr::copy_nonoverlapping(code.as_ptr(), tr as *mut u8, code.len());
-        let mut patch = vec![0xffu8, 0x25, 0, 0, 0, 0]; patch.extend_from_slice(&tr.to_le_bytes()); patch.push(0x90);
+        let mut patch = [0xe9u8, 0, 0, 0, 0]; patch[1..].copy_from_slice(&rel.to_le_bytes());
         let mut old = 0u32;
-        if VirtualProtect(at, 15, 0x40, &mut old) == 0 { return "시야 OR 훅: 보호 해제 실패".into(); }
-        std::ptr::copy_nonoverlapping(patch.as_ptr(), at as *mut u8, 15);
-        VirtualProtect(at, 15, old, &mut old);
-        FlushInstructionCache(-1, at, 15);
+        if VirtualProtect(at, 5, 0x40, &mut old) == 0 { return "시야 OR 훅: 보호 해제 실패".into(); }
+        std::ptr::copy_nonoverlapping(patch.as_ptr(), at as *mut u8, 5);
+        VirtualProtect(at, 5, old, &mut old);
+        FlushInstructionCache(-1, at, 5);
         HOOKED.store(1, Relaxed);
         format!("시야 OR 훅: 설치 RVA {RVA_MERGE:#x} (스텁 {} B)", code.len())
     }

@@ -170,7 +170,7 @@ impl StableMatchHook for Match {
                     }
                 }
                 // v0.2.0: 경기 끝 요약은 같은 스레드의 다음 경기 시작 때만 찍혀 놓치기 쉽다 → 게임 시간 5분마다 중간 요약(누적 · OR 훅 적중은 게임 전체 누적)
-                if run.eng.on && !run.eng.bad && t > 0 && t % (TPS * 300) == 0 { wards::summary(&run.eng, &mut out); use std::sync::atomic::Ordering::Relaxed; out.push_str(&format!("{{\"t\":\"wardor\",\"hooked\":{},\"hits\":{},\"finefog_hooked\":{},\"finefog_paints\":{},\"fog_lit\":{},\"sr_hook\":{},\"sr_added\":{},\"sr_champ_sight\":{}}}\n", crate::visor::HOOKED.load(Relaxed), crate::visor::OR_HITS.load(Relaxed), crate::finefog::HOOKED.load(Relaxed), crate::finefog::PAINTS.load(Relaxed), crate::fog::LIT.load(Relaxed), crate::finefog::SR_HOOK.load(Relaxed), crate::finefog::SR_ADDED.load(Relaxed), crate::finefog::SR_SIGHT.load(Relaxed))); }
+                if run.eng.on && !run.eng.bad && t > 0 && t % (TPS * 300) == 0 { wards::summary(&run.eng, &mut out); use std::sync::atomic::Ordering::Relaxed; out.push_str(&format!("{{\"t\":\"wardor\",\"hooked\":{},\"hits\":{},\"finefog_hooked\":{},\"fog_lit\":{},\"sr_hook\":{},\"sr_added\":{},\"sr_champ_sight\":{}}}\n", crate::visor::HOOKED.load(Relaxed), crate::visor::OR_HITS.load(Relaxed), crate::finefog::HOOKED.load(Relaxed), crate::fog::LIT.load(Relaxed), crate::finefog::SR_HOOK.load(Relaxed), crate::finefog::SR_ADDED.load(Relaxed), crate::finefog::SR_SIGHT.load(Relaxed))); }
                 if !out.is_empty() { let sec = t / TPS; write(&format!("{} t={t} {:02}:{:02}", run.origin, sec / 60, sec % 60), &out); }
             });
         }));
