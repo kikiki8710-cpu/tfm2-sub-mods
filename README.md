@@ -35,6 +35,8 @@ The Workshop items only carry the build for the current game version.
 | [`tfm2_summoner_spells`](tfm2_summoner_spells) | Summoner Spells | [3849511197](https://steamcommunity.com/sharedfiles/filedetails/?id=3849511197) | Flash, Ghost, Heal, Barrier, Ignite, Exhaust, Cleanse and Teleport in matches, picked per position and champion. |
 | [`tfm2_wards`](tfm2_wards) | Wards | [3853824524](https://steamcommunity.com/sharedfiles/filedetails/?id=3853824524) | Both teams place vision wards on their own (bush checks, gank / objective / split-push vision); Teleport can land on them with Summoner Spells. Also works on the Summoner's Rift map mod (Rift fog, bushes and walls block ward vision). |
 | [`tfm2_custom_playoffs`](tfm2_custom_playoffs) | Playoff & International Format Editor | [3849517702](https://steamcommunity.com/sharedfiles/filedetails/?id=3849517702) | Double elimination, Swiss, groups and play-ins for league playoffs and international events. |
+| [`tfm2_save_slim`](tfm2_save_slim) | Save Bloat Fix | - (zip only) | Stops saves and RAM use from growing every time you load a career with a mod that changes item settings (such as Riot Games Item Expansion Pack). |
+| [`tfm2_save_slim/cleaner`](tfm2_save_slim/cleaner) | TFM2 Save Cleaner | - (zip only) | Standalone program: shrinks saves that already became huge that way. Keeps a backup of the original. |
 | [`tfm2_vr`](tfm2_vr) | TFM2 VR | [3846488476](https://steamcommunity.com/sharedfiles/filedetails/?id=3846488476) | Play in a PC VR headset (bridge mod + OpenXR viewer). |
 | [`tfm2_battle_lab`](tfm2_battle_lab) | TFM2 Battle Lab | [3846572460](https://steamcommunity.com/sharedfiles/filedetails/?id=3846572460) | Standalone program: replay, simulate and test matches outside the game. |
 

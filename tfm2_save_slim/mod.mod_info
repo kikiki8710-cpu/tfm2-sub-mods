@@ -1,0 +1,16 @@
+{
+  "name": "Save Bloat Fix",
+  "mod_id": "tfm2_save_slim",
+  "author": "SUB",
+  "version": "0.1.0",
+  "mod_type": "native",
+  "contains_code": true,
+  "description": "Stops saves (and RAM use) from growing every time you load a career with a mod that changes item settings, such as Riot Games Item Expansion Pack.\n\nSince game 0.8.1, each changed item setting makes the game store another full copy of the balance data for every past patch. This mod keeps only the copies that match replays need.\n\nIt does not shrink a save that is already big. Use TFM2 Save Cleaner for that.\n\nBuilt for game 0.8.1. On any other game version the game disables it. Code mod (native DLL, Windows only).",
+  "last_updated": "2026-12-31",
+  "dependencies": [
+    {
+      "mod_id": "base",
+      "version": ">=0.8.1, <0.8.2"
+    }
+  ]
+}

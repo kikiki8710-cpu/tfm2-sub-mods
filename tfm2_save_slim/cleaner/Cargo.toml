@@ -1,0 +1,19 @@
+[package]
+name = "tfm2_save_cleaner"
+version = "0.2.0"
+edition = "2021"
+[lib]
+name = "cleaner"
+path = "src/lib.rs"
+[[bin]]
+name = "tfm2_save_cleaner"
+path = "src/gui.rs"
+[[bin]]
+name = "tfm2_save_cleaner_cli"
+path = "src/main.rs"
+[dependencies]
+flate2 = "1"
+native-windows-gui = { version = "1.0.13", default-features = false, features = ["list-view", "notice", "high-dpi", "file-dialog", "progress-bar", "embed-resource"] }
+[profile.release]
+opt-level = 3
+[workspace]
